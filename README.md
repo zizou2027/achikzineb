@@ -1,71 +1,63 @@
 # عاشق زينب - النبيلة & البروفسورة / Achik Zineb - Noble & Professore
 
-This is the personal website of Professore Achik Zineb, from Casablanca, Morocco. It is not a clinic, a company or a shop.
+الموقع الشخصي للبروفسورة عاشق زينب من الدار البيضاء، المغرب. موقع ثابت خفيف (HTML + CSS + JavaScript فقط، بلا مكتبات خارجية وبلا خطوط خارجية)، يعمل على الهاتف والحاسوب وحتى شاشة 240px، ويفتح دون إنترنت بعد أول زيارة.
 
-> "Noble" (النبيلة) and "Professore" (البروفسورة) are descriptive names for the site and its owner. They do not imply any official state accreditation. This is a personal self-employed project. It started as an investment project and was built by one person.
+> «النبيلة» و«البروفسورة» اسمان وصفيان فقط، لا يعنيان أي اعتماد رسمي من الدولة. المشروع شخص ذاتي.
 
-## Features
-
-- Plain HTML, CSS and vanilla JS. No framework, no libraries, no external fonts and no images other than one small SVG icon.
-- Arabic RTL by default. You can switch the language to Arabic, French or English, and the choice is saved in `localStorage`.
-- Theme color and background switchers. Both choices are saved.
-- Like, star, share and comment buttons on posts.
-- A publish box with emoji buttons. The draft saves automatically, and published posts are stored on the device only.
-- A service worker so the site works offline after the first visit.
-- Responsive down to 240px. Sections are stacked in the same order on phone and computer. There are no tables.
-
-## Project structure
-
-```
-public/            Everything that gets deployed
-  index.html       Homepage
-  privacy.html     Privacy policy
-  terms.html       Terms
-  report.html      Report form (saved locally)
-  styles.css       All styles
-  i18n.js          Translations (ar / fr / en)
-  app.js           All interactions
-  sw.js            Offline cache
-  manifest.webmanifest, icon.svg, robots.txt, sitemap.xml
-scripts/
-  build.mjs        Build check (files, translations, no tables, size < 300 KB)
-  serve.mjs        Tiny local server
-vercel.json        Vercel config + security headers
-```
-
-## Local development
-
-Requires Node 18 or newer. Nothing needs to be installed.
+## التشغيل
 
 ```bash
-npm run dev     # http://localhost:3000
-npm run build   # validates the site
+npm install      # لا توجد اعتماديات، اختياري
+npm run dev      # خادم محلي على http://localhost:3000 يخدم مجلد public/
+npm run build    # تحقق فقط: الملفات، الترجمات، البيانات، 46 صورة، 100 موقع، 132 سيمبول، وزن الصفحة الأولى
 ```
 
-## Deploy to Vercel
+النشر على Vercel تلقائي من GitHub: `buildCommand: npm run build`، `outputDirectory: public`، والرؤوس الأمنية في `vercel.json`.
 
-1. Push this repository to GitHub.
-2. Go to https://vercel.com/new and import the repository.
-3. Set Framework Preset to **Other**. `vercel.json` already sets:
-   - Build Command: `npm run build`
-   - Output Directory: `public`
-4. Click **Deploy**.
-5. Optional: add a custom domain under Project > Settings > Domains. Then replace `https://achikzineb.vercel.app` with your domain in `public/robots.txt`, `public/sitemap.xml` and the `canonical` links in the HTML files.
+## البنية
 
-You can also deploy with the CLI: `npx vercel` for a preview, then `npx vercel --prod`.
+```
+public/
+  index.html            الصفحة الوحيدة (بنر جانبي، بنر الوسط، الرئيسية، الأرشيف، الكورسات، حول)
+  legal.html            ستة مستندات قانونية (إشعار، خصوصية، شروط، إخلاء، كورسات، تعليق)
+  privacy.html terms.html   تحويلان إلى legal.html
+  styles.css            كل التنسيقات: 5 سمات لونية، 11 مجموعة خلفيات، حتى 240px
+  data.js               بيانات الموقع: 10 تصنيفات، 46 وزيرا ووزيرة، المنشوران، السلسلة، الكورسات، السمات، الخلفيات، اللغات، الإعلانات، سقف 500 درهم
+  i18n.js               نصوص الواجهة: العربية، الفرنسية، الإنجليزية
+  config.js             إعدادات عامة: مفاتيح Firebase (قيمة أولية «ضع الكود هنا») وأكواد الإعلانات
+  app.js                منطق الواجهة + عميل Firebase REST + طابور الإرسال دون إنترنت
+  admin.js              لوحة المديرة (تُحمّل عند فتحها فقط)
+  sites.js              أيقونات SVG مرسومة بالكود للمئة موقع (تُحمّل عند الحاجة)
+  symbols.js            لوحة السيمبول: 132 سيمبول في 32 مجموعة (تُحمّل عند الحاجة)
+  images/people/        46 صورة وزير (150×188، نحو 6 كيلوبايت لكل صورة)
+  images/government-group.jpg   الصورة الجماعية للحكومة
+  sw.js manifest.webmanifest icon.svg robots.txt sitemap.xml
+firestore.rules         قواعد أمان Firestore
+scripts/build.mjs       التحقق من البناء
+scripts/serve.mjs       خادم محلي
+```
 
-## Placeholders (ضع الكود هنا)
+## Firebase (المطلوب لتفعيل المزامنة ولوحة المديرة)
 
-No real keys, ad codes, payment links, certificates or official claims are included. Fill these in yourself if you need them:
+المفتاح في `public/config.js` قيمته «ضع الكود هنا» يبقي الموقع يعمل محليا فقط: التعليقات تُحفظ على الجهاز في الانتظار، والإعجابات محلية، ولوحة المديرة تعرض خطوات التهيئة.
 
-- `public/app.js` → `CONFIG.firebase`, `CONFIG.analytics`, `CONFIG.ads`
-- `public/index.html` → `<!-- Analytics: ضع الكود هنا -->` and `<!-- إعلان / Ad slot: ضع الكود هنا -->`
-- `public/report.html` → `<!-- Report backend: ضع الكود هنا -->`
+1. أنشئ مشروع Firebase مجاني وفعّل **Authentication → Email/Password** وأنشئ حساب صاحبة الموقع.
+2. أنشئ **Firestore** وانشر قواعد `firestore.rules` (القراءة العامة للمنشورات المنشورة والتعليقات الموافق عليها فقط، والكتابة والإدارة للمديرة).
+3. انسخ قيم ويب إلى `public/config.js` بدلا من «ضع الكود هنا»، وضع بريد صاحبة الموقع في `ownerEmail`.
+4. أضف في Firestore الوثيقة `admins/UID` (UID هو رمز حساب صاحبة الموقع، وفيه حقل `email`). بلا هذه الوثيقة لا تُفتح لوحة المديرة لأي حساب.
+5. الحماية الحقيقية في القواعد لا في الواجهة: لا تعتمد على أي متغير في المتصفح.
 
-Never commit secret keys to the repository. Use Vercel environment variables instead.
+## ما يبقى فارغا بعلامة «ضع … هنا» إلى أن توفره صاحبة الموقع
 
-## Editing content
+- `public/config.js`: مفاتيح Firebase، أكواد إعلانات Monetag و Adsterra و PropellerAds و HilltopAds.
+- `public/legal.html`: الاسم الكامل، العنوان، البريد الرسمي، رقم التصريح لدى CNDP.
+- الكورسات: أرقام الثمن والشروط ورابط الدعم الخارجي (حالياً «ضع رابط الدعم الخارجي هنا»).
+- سلسلة «ليلة النبلاء، بوابة 2027»: ملفات الفيديو الخمسة لم تُرفق بعد، وكل مكان مكتوب فيه «ضع الفيديو هنا».
+- الصورة الشخصية العمودية في البنر الجانبي: مكان فارغ.
+- ترجمة المحتوى الآلية: الواجهة مترجمة ar/fr/en؛ اللغات الأخرى تحتاج مزود ترجمة آلية.
 
-- Edit text in `public/i18n.js`. Each key has an `ar`, `fr` and `en` version.
-- Add posts by copying an `<article class="card post">` block in `index.html`. Give it a unique `id` and `data-post`, and add matching keys to `i18n.js`.
-- After changing files, bump `CACHE` in `public/sw.js` (for example `az-v2`) so returning visitors get the update.
+## ملاحظات
+
+- الصور مضغوطة وتُحمّل عند النزول إليها فقط. وزن الصفحة الأولى (HTML + CSS + JS فوري) نحو 147 كيلوبايت، وكل ما يُحمّل بالتأخير نحو 61 كيلوبايت.
+- لا يرفع الزائر أي ملف أو منشور؛ النشر والرفع لصاحبة الموقع من لوحة المديرة. التعليقات لا تظهر قبل الموافقة.
+- الإعلانات موسومة بكلمة «إعلان» ولا تُحمَّل قبل الموافقة، وتتوقف كلها مع البيع عند بلوغ سقف 500 درهم في الشهر إلى بداية الشهر المقبل.

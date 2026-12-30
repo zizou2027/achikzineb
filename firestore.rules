@@ -1,0 +1,105 @@
+rules_version = '2';
+// قواعد أمان Firestore لموقع عاشق زينب - النبيلة & البروفسورة
+// القراءة العامة للمنشورات المنشورة والتعليقات الموافق عليها فقط.
+// الكتابة والحذف والإدارة لحساب صاحبة الموقع الموثق فقط: حساب Firebase Auth موجود في الوثيقة admins/{UID}
+// (تُنشأ يدويا من لوحة Firebase ولا يمكن إنشاؤها من الموقع).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function isAdmin() {
+      return request.auth != null
+        && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+    function blocked(device) {
+      return exists(/databases/$(database)/documents/blocks/$(device));
+    }
+    function isText(v, max) {
+      return v is string && v.size() > 0 && v.size() <= max;
+    }
+
+    // حسابات المديرة: تُدار من لوحة Firebase فقط
+    match /admins/{uid} {
+      allow read: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;
+    }
+
+    // الأجهزة المحظورة بعد تكرار المخالفات
+    match /blocks/{device} {
+      allow read, create, update, delete: if isAdmin();
+    }
+
+    // المنشورات: تنشرها صاحبة الموقع وحدها
+    match /posts/{postId} {
+      allow read: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.status == 'published'
+        && request.resource.data.cat is string
+        && isText(request.resource.data.body, 4000)
+        && request.resource.data.ts is number;
+      allow update, delete: if isAdmin();
+    }
+
+    // الكورسات
+    match /courses/{courseId} {
+      allow read: if resource.data.status == 'published' || isAdmin();
+      allow create: if isAdmin()
+        && request.resource.data.status == 'published'
+        && isText(request.resource.data.title, 200);
+      allow update, delete: if isAdmin();
+    }
+
+    // التعليقات: الزائر يكتب فقط، ولا يظهر تعليق حتى توافق المديرة، ولا كتابة من جهاز محظور
+    match /comments/{commentId} {
+      allow read: if resource.data.status == 'approved' || isAdmin();
+      allow create: if request.resource.data.status == 'pending'
+        && request.resource.data.postId is string
+        && request.resource.data.device is string
+        && isText(request.resource.data.text, 500)
+        && request.resource.data.ts is number
+        && !blocked(request.resource.data.device);
+      allow update, delete: if isAdmin();
+    }
+
+    // التبليغات: الزائر يبعث، والمديرة وحدها تقرأ وتحذف
+    match /reports/{reportId} {
+      allow create: if request.resource.data.postId is string
+        && request.resource.data.device is string
+        && isText(request.resource.data.text, 500)
+        && request.resource.data.ts is number
+        && !blocked(request.resource.data.device);
+      allow read, update, delete: if isAdmin();
+    }
+
+    // الإعجابات والنجوم: وثيقة لكل جهاز لكل منشور، والعد عبر عدّ الوثائق
+    match /likes/{docId} {
+      allow read: if true;
+      allow create: if request.resource.data.postId is string
+        && request.resource.data.device is string
+        && request.resource.data.ts is number
+        && docId == request.resource.data.postId + '__' + request.resource.data.device
+        && !blocked(request.resource.data.device);
+      allow delete: if docId == resource.data.postId + '__' + resource.data.device;
+    }
+    match /stars/{docId} {
+      allow read: if true;
+      allow create: if request.resource.data.postId is string
+        && request.resource.data.device is string
+        && request.resource.data.ts is number
+        && docId == request.resource.data.postId + '__' + request.resource.data.device
+        && !blocked(request.resource.data.device);
+      allow delete: if docId == resource.data.postId + '__' + resource.data.device;
+    }
+    match /shares/{docId} {
+      allow read: if true;
+      allow create: if request.resource.data.postId is string
+        && request.resource.data.ts is number
+        && request.resource.data.keys().hasOnly(['postId', 'ts']);
+      allow update, delete: if false;
+    }
+
+    // كل ما لم يُذكر أعلاه ممنوع
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

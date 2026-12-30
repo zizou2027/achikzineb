@@ -1,404 +1,1105 @@
+/* عاشق زينب - النبيلة & البروفسورة: منطق الواجهة. بلا مكتبات خارجية. */
 (function () {
   "use strict";
-
-  // Placeholders only. Never commit real keys here.
-  var CONFIG = {
-    firebase: "ضع الكود هنا",
-    analytics: "ضع الكود هنا",
-    ads: "ضع الكود هنا"
-  };
-  window.AZ_CONFIG = CONFIG;
-
+  var AZ = window.AZ || {};
   var I18N = window.AZ_I18N || {};
-  var LANGS = ["ar", "fr", "en"];
-  var THEMES = ["emerald", "majorelle", "saffron", "rose"];
-  var BGS = ["plain", "zellige", "dots", "night"];
-  var root = document.documentElement;
+  var CFG = window.AZ_CONFIG || {};
+  var html = document.documentElement;
 
-  var store = {
-    get: function (key, fallback) {
-      try {
-        var raw = localStorage.getItem("az:" + key);
-        return raw === null ? fallback : JSON.parse(raw);
-      } catch (e) {
-        return fallback;
-      }
+  function $(sel, root) { return (root || document).querySelector(sel); }
+  function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+  function esc(s) {
+    return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
+      return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+    });
+  }
+
+  var S = {
+    get: function (k, d) {
+      try { var v = localStorage.getItem("az:" + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; }
     },
-    set: function (key, value) {
-      try {
-        localStorage.setItem("az:" + key, JSON.stringify(value));
-      } catch (e) {}
+    set: function (k, v) {
+      try { localStorage.setItem("az:" + k, JSON.stringify(v)); return true; } catch (e) { return false; }
     }
   };
 
+  var LOCALE = { ar: "ar-MA", fr: "fr-MA", en: "en-GB" };
+  var LANGS = (AZ.LANGS || []).filter(function (l) { return l.ui; });
   var state = {
-    lang: store.get("lang", "ar"),
-    theme: store.get("theme", "emerald"),
-    bg: store.get("bg", "plain"),
-    likes: store.get("likes", {}),
-    stars: store.get("stars", {}),
-    comments: store.get("comments", {}),
-    posts: store.get("posts", [])
+    lang: S.get("lang", "ar"),
+    theme: S.get("theme", "sultani"),
+    bg: S.get("bg", "none"),
+    consent: S.get("consent", null),
+    view: "home",
+    owner: false,
+    arcCat: "all",
+    arcQuery: "",
+    myReacts: S.get("react", {}),
+    shares: S.get("shares", {}),
+    counts: {},
+    pending: S.get("pending", {}),
+    dbPosts: S.get("postsCache", []),
+    dbCourses: S.get("coursesCache", []),
+    lastField: null,
+    symGroup: "all",
+    symQuery: "",
+    symFavOnly: false
   };
-  if (LANGS.indexOf(state.lang) < 0) state.lang = "ar";
-  if (THEMES.indexOf(state.theme) < 0) state.theme = "emerald";
-  if (BGS.indexOf(state.bg) < 0) state.bg = "plain";
-  if (!Array.isArray(state.posts)) state.posts = [];
+  if (!LOCALE[state.lang]) state.lang = "ar";
+
+  function deviceId() {
+    var d = S.get("device", "");
+    if (!d) { d = "d" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36); S.set("device", d); }
+    return d;
+  }
 
   function t(key) {
-    var dict = I18N[state.lang] || {};
-    if (dict[key] != null) return dict[key];
-    if (I18N.ar && I18N.ar[key] != null) return I18N.ar[key];
-    return key;
+    var dict = I18N[state.lang] || I18N.ar || {};
+    if (Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
+    return (I18N.ar && I18N.ar[key]) || key;
   }
 
-  function translate(scope) {
-    scope.querySelectorAll("[data-i18n]").forEach(function (el) {
-      el.textContent = t(el.getAttribute("data-i18n"));
-    });
-    scope.querySelectorAll("[data-i18n-ph]").forEach(function (el) {
-      el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph")));
-    });
-    scope.querySelectorAll("[data-i18n-aria]").forEach(function (el) {
-      el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria")));
-    });
+  function toast(msg) {
+    var el = $("#toast");
+    if (!el) return;
+    el.textContent = msg;
+    el.hidden = false;
+    clearTimeout(toast._tm);
+    toast._tm = setTimeout(function () { el.hidden = true; }, 2800);
   }
 
-  var toastEl = document.getElementById("toast");
-  var toastTimer;
-  function toast(key) {
-    if (!toastEl) return;
-    toastEl.textContent = t(key);
-    toastEl.classList.add("show");
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () {
-      toastEl.classList.remove("show");
-    }, 2200);
-  }
-
-  function applyLang() {
-    root.lang = state.lang;
-    root.dir = state.lang === "ar" ? "rtl" : "ltr";
-    translate(document);
-    document.querySelectorAll('[data-action="lang"]').forEach(function (btn) {
-      btn.setAttribute("aria-pressed", String(btn.getAttribute("data-lang") === state.lang));
-    });
-    document.querySelectorAll("time[data-ts]").forEach(function (el) {
-      el.textContent = formatDate(Number(el.getAttribute("data-ts")));
-    });
-  }
-
-  function applyLook() {
-    root.dataset.theme = state.theme;
-    root.dataset.bg = state.bg;
-    var meta = document.querySelector('meta[name="theme-color"]');
-    if (meta) {
-      var color = getComputedStyle(root).getPropertyValue("--brand").trim();
-      if (color) meta.setAttribute("content", color);
-    }
-  }
-
-  function formatDate(ts) {
-    var locale = state.lang === "ar" ? "ar-MA" : state.lang === "fr" ? "fr-MA" : "en-GB";
-    try {
-      return new Date(ts).toLocaleDateString(locale, { year: "numeric", month: "short", day: "numeric" });
-    } catch (e) {
-      return new Date(ts).toISOString().slice(0, 10);
-    }
-  }
-
-  function cycle(list, current) {
-    return list[(list.indexOf(current) + 1) % list.length];
-  }
-
-  /* Posts */
-  function syncPost(card) {
-    var id = card.getAttribute("data-post");
-    var base = Number(card.getAttribute("data-likes")) || 0;
-    var liked = !!state.likes[id];
-    var starred = !!state.stars[id];
-    var likeBtn = card.querySelector('[data-action="like"]');
-    var starBtn = card.querySelector('[data-action="star"]');
-    if (likeBtn) {
-      likeBtn.setAttribute("aria-pressed", String(liked));
-      likeBtn.firstElementChild.textContent = liked ? "\u2665" : "\u2661";
-      likeBtn.querySelector(".count").textContent = String(base + (liked ? 1 : 0));
-    }
-    if (starBtn) {
-      starBtn.setAttribute("aria-pressed", String(starred));
-      starBtn.firstElementChild.textContent = starred ? "\u2605" : "\u2606";
-    }
-    renderComments(card);
-  }
-
-  function renderComments(card) {
-    var id = card.getAttribute("data-post");
-    var list = card.querySelector(".comments");
-    var items = state.comments[id] || [];
-    var counter = card.querySelector(".ccount");
-    if (counter) counter.textContent = items.length ? String(items.length) : "";
-    if (!list) return;
-    list.replaceChildren();
-    items.forEach(function (c) {
-      var li = document.createElement("li");
-      var p = document.createElement("p");
-      p.textContent = c.text;
-      var time = document.createElement("time");
-      time.setAttribute("data-ts", String(c.ts));
-      time.dateTime = new Date(c.ts).toISOString();
-      time.textContent = formatDate(c.ts);
-      li.append(p, time);
-      list.append(li);
-    });
-  }
-
-  var myWrap = document.getElementById("my-posts-wrap");
-  var myList = document.getElementById("my-posts");
-  var tpl = document.getElementById("post-tpl");
-
-  function renderMyPosts() {
-    if (!myList || !tpl) return;
-    myList.replaceChildren();
-    state.posts.forEach(function (post) {
-      var node = tpl.content.firstElementChild.cloneNode(true);
-      node.id = post.id;
-      node.setAttribute("data-post", post.id);
-      node.setAttribute("data-likes", "0");
-      var time = node.querySelector("time");
-      time.setAttribute("data-ts", String(post.ts));
-      time.dateTime = new Date(post.ts).toISOString();
-      node.querySelector(".post-body").textContent = post.text;
-      var ta = node.querySelector(".comment-form textarea");
-      var label = node.querySelector(".comment-form label");
-      ta.id = "c-" + post.id;
-      label.setAttribute("for", ta.id);
-      translate(node);
-      myList.append(node);
-      syncPost(node);
-    });
-    myWrap.hidden = state.posts.length === 0;
-    applyLang();
-  }
-
-  function shareUrl(id) {
-    return location.origin + location.pathname + "#" + id;
-  }
-
-  function share(card) {
-    var id = card.getAttribute("data-post");
-    var titleEl = card.querySelector("h3, .post-body");
-    var title = titleEl ? titleEl.textContent.slice(0, 80) : document.title;
-    var url = shareUrl(id);
-    if (navigator.share) {
-      navigator.share({ title: title, url: url }).catch(function () {});
-      return;
-    }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(url).then(function () {
-        toast("t_copied");
-      }, function () {
-        window.prompt(t("share"), url);
+  /* ================= Firebase عبر REST (بلا تحميل أي مكتبة) ================= */
+  var FB = {
+    cfg: CFG.firebase || {},
+    token: null,
+    uid: null,
+    isReady: function () {
+      var c = this.cfg;
+      function real(v) { return v && typeof v === "string" && v.indexOf("ضع") === -1; }
+      return !!(real(c.apiKey) && real(c.projectId));
+    },
+    base: function () { return "https://firestore.googleapis.com/v1/projects/" + this.cfg.projectId + "/databases/(default)/documents"; },
+    enc: function (v) {
+      if (typeof v === "string") return { stringValue: v };
+      if (typeof v === "boolean") return { booleanValue: v };
+      if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+      return { nullValue: null };
+    },
+    dec: function (f) {
+      if (!f) return null;
+      if ("stringValue" in f) return f.stringValue;
+      if ("integerValue" in f) return Number(f.integerValue);
+      if ("doubleValue" in f) return f.doubleValue;
+      if ("booleanValue" in f) return f.booleanValue;
+      return null;
+    },
+    doc: function (d) {
+      var out = { _id: d.name ? d.name.split("/").pop() : "" };
+      var f = d.fields || {};
+      Object.keys(f).forEach(function (k) { out[k] = FB.dec(f[k]); });
+      return out;
+    },
+    req: function (method, url, body, withAuth) {
+      var headers = { "Content-Type": "application/json" };
+      if (withAuth && FB.token) headers.Authorization = "Bearer " + FB.token;
+      return fetch(url, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
+        .then(function (r) { return r.json(); })
+        .then(function (d) { if (d && d.error) throw new Error(d.error.message || "fb"); return d; });
+    },
+    add: function (col, data, id, withAuth) {
+      var fields = {};
+      Object.keys(data).forEach(function (k) { fields[k] = FB.enc(data[k]); });
+      var url = FB.base() + "/" + col + (id ? "?documentId=" + encodeURIComponent(id) : "");
+      return this.req("POST", url, { fields: fields }, withAuth);
+    },
+    patch: function (path, data, withAuth) {
+      var fields = {};
+      Object.keys(data).forEach(function (k) { fields[k] = FB.enc(data[k]); });
+      return this.req("PATCH", FB.base() + "/" + path, { fields: fields }, withAuth);
+    },
+    del: function (path, withAuth) { return this.req("DELETE", FB.base() + "/" + path, null, withAuth); },
+    get: function (path, withAuth) { return this.req("GET", FB.base() + "/" + path, null, withAuth); },
+    list: function (col, withAuth) {
+      return this.req("GET", FB.base() + "/" + col + "?pageSize=200", null, withAuth).then(function (d) {
+        return (d.documents || []).map(FB.doc);
       });
-      return;
-    }
-    window.prompt(t("share"), url);
-  }
-
-  /* Publish box */
-  var draft = document.getElementById("draft");
-  var draftCount = document.getElementById("draft-count");
-  var draftTimer;
-
-  function updateCount() {
-    if (draft && draftCount) draftCount.textContent = draft.value.length + " / " + draft.maxLength;
-  }
-
-  if (draft) {
-    draft.value = store.get("draft", "");
-    updateCount();
-    draft.addEventListener("input", function () {
-      updateCount();
-      clearTimeout(draftTimer);
-      draftTimer = setTimeout(function () {
-        store.set("draft", draft.value);
-      }, 300);
-    });
-  }
-
-  function insertEmoji(char) {
-    if (!draft) return;
-    if (draft.value.length + char.length > draft.maxLength) return;
-    var start = draft.selectionStart != null ? draft.selectionStart : draft.value.length;
-    var end = draft.selectionEnd != null ? draft.selectionEnd : draft.value.length;
-    draft.setRangeText(char, start, end, "end");
-    draft.focus();
-    draft.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-
-  function publish() {
-    var text = draft ? draft.value.trim() : "";
-    if (!text) {
-      toast("t_empty");
-      if (draft) draft.focus();
-      return;
-    }
-    var post = { id: "local-" + Date.now().toString(36), text: text.slice(0, 1000), ts: Date.now() };
-    state.posts.unshift(post);
-    store.set("posts", state.posts);
-    draft.value = "";
-    store.set("draft", "");
-    updateCount();
-    renderMyPosts();
-    toast("t_published");
-  }
-
-  function deletePost(card) {
-    var id = card.getAttribute("data-post");
-    state.posts = state.posts.filter(function (p) { return p.id !== id; });
-    delete state.likes[id];
-    delete state.stars[id];
-    delete state.comments[id];
-    store.set("posts", state.posts);
-    store.set("likes", state.likes);
-    store.set("stars", state.stars);
-    store.set("comments", state.comments);
-    renderMyPosts();
-    toast("t_deleted");
-  }
-
-  /* Menu */
-  var menuBtn = document.querySelector('[data-action="menu"]');
-  var nav = document.getElementById("site-nav");
-  function setMenu(open) {
-    if (!menuBtn || !nav) return;
-    menuBtn.setAttribute("aria-expanded", String(open));
-    nav.classList.toggle("open", open);
-  }
-  if (nav) {
-    nav.addEventListener("click", function (e) {
-      if (e.target.closest("a")) setMenu(false);
-    });
-  }
-
-  /* Events */
-  document.addEventListener("click", function (e) {
-    var btn = e.target.closest("[data-action]");
-    if (!btn) return;
-    var action = btn.getAttribute("data-action");
-    var card = btn.closest("[data-post]");
-    if (!card && ["like", "star", "share", "comment", "delete"].indexOf(action) >= 0) return;
-
-    switch (action) {
-      case "lang":
-        state.lang = btn.getAttribute("data-lang");
-        store.set("lang", state.lang);
-        applyLang();
-        toast("t_lang");
-        break;
-      case "theme":
-        state.theme = cycle(THEMES, state.theme);
-        store.set("theme", state.theme);
-        applyLook();
-        toast("t_theme");
-        break;
-      case "bg":
-        state.bg = cycle(BGS, state.bg);
-        store.set("bg", state.bg);
-        applyLook();
-        toast("t_bg");
-        break;
-      case "menu":
-        setMenu(btn.getAttribute("aria-expanded") !== "true");
-        break;
-      case "like":
-      case "star": {
-        var bucket = action === "like" ? state.likes : state.stars;
-        var id = card.getAttribute("data-post");
-        if (bucket[id]) delete bucket[id];
-        else bucket[id] = true;
-        store.set(action === "like" ? "likes" : "stars", bucket);
-        syncPost(card);
-        break;
-      }
-      case "share":
-        share(card);
-        break;
-      case "comment": {
-        var form = card.querySelector(".comment-form");
-        var open = form.hidden;
-        form.hidden = !open;
-        btn.setAttribute("aria-expanded", String(open));
-        if (open) form.querySelector("textarea").focus();
-        break;
-      }
-      case "delete":
-        deletePost(card);
-        break;
-      case "emoji":
-        insertEmoji(btn.textContent.trim());
-        break;
-      case "save-draft":
-        if (draft) store.set("draft", draft.value);
-        toast("t_saved");
-        break;
-      case "clear-draft":
-        if (draft) {
-          draft.value = "";
-          store.set("draft", "");
-          updateCount();
-          draft.focus();
+    },
+    query: function (col, field, value, withAuth) {
+      var q = {
+        structuredQuery: {
+          from: [{ collectionId: col }],
+          where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } },
+          limit: 300
         }
-        toast("t_cleared");
-        break;
-      case "publish":
-        publish();
-        break;
-    }
-  });
+      };
+      return this.req("POST", FB.base() + ":runQuery", q, !!withAuth).then(function (rows) {
+        return rows.filter(function (r) { return r.document; }).map(function (r) { return FB.doc(r.document); });
+      });
+    },
+    count: function (col, field, value) {
+      var q = {
+        structuredAggregationQuery: {
+          structuredQuery: {
+            select: { aggregations: [{ count: { alias: "total" } }] },
+            from: [{ collectionId: col }],
+            where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } }
+          }
+        }
+      };
+      return this.req("POST", FB.base() + ":runAggregationQuery", q, false).then(function (d) {
+        try { return Number(d[0].result.aggregateFields.total.integerValue); } catch (e) { return 0; }
+      });
+    },
+    signIn: function (email, pass) {
+      return fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + encodeURIComponent(this.cfg.apiKey), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email, password: pass, returnSecureToken: true })
+      }).then(function (r) { return r.json(); }).then(function (d) {
+        if (d.error) throw new Error(d.error.message || "auth");
+        FB.token = d.idToken; FB.uid = d.localId; FB.email = d.email;
+        return d;
+      });
+    },
+    signOut: function () { this.token = null; this.uid = null; this.email = null; }
+  };
 
-  document.addEventListener("submit", function (e) {
-    var form = e.target;
-    if (form.classList.contains("comment-form")) {
-      e.preventDefault();
-      var card = form.closest("[data-post]");
-      var ta = form.querySelector("textarea");
-      var text = ta.value.trim().slice(0, 500);
-      if (!text) return;
-      var id = card.getAttribute("data-post");
-      (state.comments[id] = state.comments[id] || []).push({ text: text, ts: Date.now() });
-      store.set("comments", state.comments);
-      ta.value = "";
-      renderComments(card);
-      toast("t_comment");
-    } else if (form.id === "report-form") {
-      e.preventDefault();
-      var field = form.querySelector("textarea");
-      var value = field.value.trim().slice(0, 1000);
-      if (!value) return;
-      var reports = store.get("reports", []);
-      reports.push({ text: value, page: location.href, ts: Date.now() });
-      store.set("reports", reports);
-      field.value = "";
-      toast("t_report");
-    }
-  });
-
-  document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") setMenu(false);
-  });
-
-  /* Init */
-  document.querySelectorAll(".year").forEach(function (el) {
-    el.textContent = String(new Date().getFullYear());
-  });
-  applyLook();
-  document.querySelectorAll("[data-post]").forEach(syncPost);
-  renderMyPosts();
-  applyLang();
-
-  if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost")) {
-    window.addEventListener("load", function () {
-      navigator.serviceWorker.register("/sw.js").catch(function () {});
+  /* طابور الإرسال دون إنترنت */
+  function queued(op) {
+    var q = S.get("queue", []);
+    q.push(op);
+    S.set("queue", q);
+  }
+  function flushQueue() {
+    if (!FB.isReady() || !navigator.onLine) return Promise.resolve();
+    var q = S.get("queue", []);
+    if (!q.length) return Promise.resolve();
+    S.set("queue", []);
+    return q.reduce(function (chain, op) {
+      return chain.then(function () {
+        if (op.t === "add") return FB.add(op.col, op.data, op.id || null, false);
+        return null;
+      }).catch(function () { queued(op); });
+    }, Promise.resolve()).then(function () {
+      if (!S.get("queue", []).length) toast(t("synced"));
     });
   }
+  /* إرسال قياسي: مرر إلى الطابور إذا كنا دون إنترنت أو Firebase غير مهيأ */
+  function send(col, data, id) {
+    if (!FB.isReady()) { return Promise.reject(new Error("nocfg")); }
+    if (!navigator.onLine) { queued({ t: "add", col: col, data: data, id: id || null }); return Promise.resolve("queued"); }
+    return FB.add(col, data, id || null, false);
+  }
+
+  /* ================= اللغة والسمة والخلفية ================= */
+  function applyLang() {
+    html.lang = state.lang;
+    html.dir = state.lang === "ar" ? "rtl" : "ltr";
+    $$("[data-i18n]").forEach(function (el) {
+      var k = el.getAttribute("data-i18n");
+      var txt = t(k);
+      if (k === "footer_rights") txt = txt.replace("{y}", String(new Date().getFullYear()));
+      el.textContent = txt;
+    });
+    $$("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
+    $$("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    renderNetBanners();
+    renderFeed();
+    renderArchive();
+    renderCourses();
+    renderAbout();
+    renderHero();
+    renderAds();
+  }
+  function applyTheme() {
+    html.dataset.theme = state.theme;
+    S.set("theme", state.theme);
+  }
+  function applyBg() {
+    html.dataset.bg = state.bg;
+    S.set("bg", state.bg);
+    var custom = S.get("bgCustom", "");
+    if (state.bg === "phone-1" && custom) {
+      document.body.style.backgroundImage = "url(" + custom + ")";
+      html.classList.add("has-custom-bg");
+    } else {
+      document.body.style.backgroundImage = "";
+      html.classList.remove("has-custom-bg");
+    }
+  }
+
+  /* ================= البنر الجانبي ================= */
+  function renderNetBanners() {
+    var box = $("#net-banners");
+    if (!box) return;
+    box.innerHTML = (AZ.NETS || []).map(function (n) {
+      return '<div class="net-banner" style="background:linear-gradient(135deg,' + n.color + ',' + n.color2 + ');color:' + n.fg + '">' +
+        '<b lang="en" dir="ltr">' + esc(n.name) + "</b>" +
+        '<small><span class="net-tag">' + esc(t("ad_label")) + "</span> · " + esc(adPlaceholder(n.id)) + "</small></div>";
+    }).join("");
+  }
+  function adPlaceholder(net) {
+    var slot = (AZ.AD_SLOTS || []).filter(function (s) { return s.net === net; })[0];
+    return slot ? slot.placeholder : "";
+  }
+
+  /* ================= مربع المئة موقع ================= */
+  var sitesLoaded = false, siteIO = null, sitesList = [];
+  function injectScript(src, cb) {
+    var s = document.createElement("script");
+    s.src = src; s.async = true;
+    s.onload = function () { cb && cb(); };
+    s.onerror = function () { cb && cb(new Error("load")); };
+    document.head.appendChild(s);
+  }
+  function loadSites() {
+    if (sitesLoaded) return;
+    sitesLoaded = true;
+    injectScript("/sites.js", function () { sitesList = (window.AZ && window.AZ.SITES) || []; renderSites(sitesList); });
+  }
+  function renderSites(list) {
+    var grid = $("#sites-grid");
+    if (!grid) return;
+    if (siteIO) { siteIO.disconnect(); siteIO = null; }
+    grid.innerHTML = "";
+    var none = $("#sites-none");
+    if (none) none.hidden = list.length > 0;
+    if (!list.length) return;
+    var i = 0;
+    var sentinel = document.createElement("div");
+    sentinel.style.cssText = "grid-column:1/-1;height:1px;width:100%";
+    function chunk() {
+      if (sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+      var frag = document.createDocumentFragment();
+      var end = Math.min(i + 24, list.length);
+      for (; i < end; i++) {
+        var d = document.createElement("div");
+        d.className = "site";
+        d.setAttribute("role", "listitem");
+        d.innerHTML = list[i].svg + '<span class="site-name" lang="en" dir="ltr">' + esc(list[i].name) + "</span>";
+        frag.appendChild(d);
+      }
+      grid.appendChild(frag);
+      if (i >= list.length) return;
+      grid.appendChild(sentinel);
+      if ("IntersectionObserver" in window) {
+        if (!siteIO) {
+          siteIO = new IntersectionObserver(function (ents) {
+            if (ents[0] && ents[0].isIntersecting) { siteIO.unobserve(sentinel); chunk(); }
+          }, { root: grid, rootMargin: "140px" });
+        }
+        siteIO.observe(sentinel);
+      } else { chunk(); }
+    }
+    chunk();
+  }
+  function filterSites(q) {
+    q = String(q || "").trim().toLowerCase();
+    if (!q) return renderSites(sitesList);
+    renderSites(sitesList.filter(function (s) { return s.name.toLowerCase().indexOf(q) !== -1; }));
+  }
+
+  /* ================= لوحة السيمبول ================= */
+  var symsLoading = false;
+  function symbolsReady() { return !!(window.AZ && (window.AZ.SYMBOLS || []).length); }
+  function loadSymbols(cb) {
+    if (symbolsReady()) { hydrateSyms(); cb && cb(); return; }
+    if (symsLoading) return;
+    symsLoading = true;
+    injectScript("/symbols.js", function () { hydrateSyms(); symsLoading = false; cb && cb(); });
+  }
+  function hydrateSyms(root) {
+    if (!symbolsReady()) return;
+    $$("[data-sym]", root || document).forEach(function (el) {
+      if (el.getAttribute("data-sym-done")) return;
+      el.innerHTML = window.AZ.symSvg(el.getAttribute("data-sym"));
+      el.setAttribute("data-sym-done", "1");
+    });
+  }
+  function symWrap(id) { return '<span class="sym-wrap" data-sym="' + esc(id) + '" aria-hidden="true"></span>'; }
+  function renderSymbolsPanel() {
+    var grid = $("#sym-grid");
+    var groupsBox = $("#sym-groups");
+    if (!symbolsReady()) { grid.innerHTML = ""; return; }
+    var all = window.AZ.SYMBOLS || [];
+    var favs = S.get("symFav", []);
+    if (!groupsBox.childNodes.length) {
+      var g = [{ id: "all", name: t("sym_all") }, { id: "__fav", name: t("sym_fav") }].concat(window.AZ.SYM_GROUPS || []);
+      groupsBox.innerHTML = g.map(function (x) {
+        return '<button type="button" class="chip" data-symgroup="' + esc(x.id) + '">' + esc(x.name) + "</button>";
+      }).join("");
+    }
+    $$("[data-symgroup]", groupsBox).forEach(function (b) { b.classList.toggle("is-on", b.getAttribute("data-symgroup") === state.symGroup); });
+    var q = state.symQuery.trim().toLowerCase();
+    var list = all.filter(function (s) {
+      if (state.symGroup === "__fav") { if (favs.indexOf(s.id) === -1) return false; }
+      else if (state.symGroup !== "all" && s.group !== state.symGroup) return false;
+      if (q && s.name.toLowerCase().indexOf(q) === -1 && s.id.toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+    $("#sym-none").hidden = list.length > 0;
+    chunkGrid(grid, list, 48, function (s) {
+      return '<button type="button" class="sym-btn" data-symins="' + esc(s.id) + '" title="' + esc(s.name) + '">' + s.svg + "</button>";
+    });
+  }
+  function chunkGrid(grid, list, size, htmlOf) {
+    grid.innerHTML = "";
+    var i = 0, sentinel = document.createElement("div"), io = null;
+    sentinel.style.cssText = "grid-column:1/-1;height:1px;width:100%";
+    function more() {
+      if (sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+      var frag = document.createDocumentFragment();
+      var end = Math.min(i + size, list.length);
+      for (; i < end; i++) {
+        var d = document.createElement("div");
+        d.innerHTML = htmlOf(list[i]);
+        frag.appendChild(d.firstChild);
+      }
+      grid.appendChild(frag);
+      if (i >= list.length) return;
+      grid.appendChild(sentinel);
+      if ("IntersectionObserver" in window) {
+        if (!io) io = new IntersectionObserver(function (ents) {
+          if (ents[0] && ents[0].isIntersecting) { io.unobserve(sentinel); more(); }
+        }, { root: null, rootMargin: "200px" });
+        io.observe(sentinel);
+      } else { more(); }
+    }
+    more();
+  }
+  function openSymbols() {
+    openModal("modal-symbols");
+    loadSymbols(function () { renderSymbolsPanel(); });
+  }
+  function insertSymbol(id) {
+    var field = state.lastField;
+    if (!field || !document.body.contains(field)) { toast(t("sym_need")); return; }
+    var tok = "[[sym:" + id + "]]";
+    var start = field.selectionStart == null ? field.value.length : field.selectionStart;
+    var end = field.selectionEnd == null ? start : field.selectionEnd;
+    field.value = field.value.slice(0, start) + tok + field.value.slice(end);
+    field.selectionStart = field.selectionEnd = start + tok.length;
+    field.focus();
+    if (field.id === "pub-body") saveDraft();
+  }
+
+  /* ================= منشورات ================= */
+  var EXTRA_CATS = [];
+  function allPosts() {
+    var seeds = (AZ.POSTS_SEED || []).map(function (p) { return Object.assign({}, p); });
+    var ids = {};
+    seeds.forEach(function (p) { ids[p.id] = 1; });
+    var extra = (state.dbPosts || []).filter(function (p) { return p && p.id && !ids[p.id] && p.status !== "draft"; });
+    return seeds.concat(extra).sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+  }
+  function catName(id) { return t("cat_" + id) !== "cat_" + id ? t("cat_" + id) : id; }
+  function fmtDate(ts) {
+    try { return new Intl.DateTimeFormat(LOCALE[state.lang] || "ar-MA", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ts)); }
+    catch (e) { return new Date(ts).toLocaleString(); }
+  }
+  function bodyHtml(text) {
+    var raw = String(text || "");
+    var imgs = [];
+    raw = raw.replace(/\[\[img:(data:image\/[a-z]+;base64,[A-Za-z0-9+/=]+)\]\]/g, function (_, data) {
+      imgs.push(data);
+      return "\u0000IMG" + (imgs.length - 1) + "\u0000";
+    });
+    var out = esc(raw).replace(/\[\[sym:([a-z0-9-]+)\]\]/g, function (_, id) { return symWrap(id); });
+    out = out.replace(/\u0000IMG(\d+)\u0000/g, function (_, i) {
+      return '</p><figure class="post-figure"><img loading="lazy" alt="" src="' + imgs[Number(i)] + '"></figure><p class="post-body">';
+    });
+    return out.replace(/\n/g, "<br>");
+  }
+  function reactionsOf(id) {
+    var r = state.myReacts[id] || {};
+    return r;
+  }
+  function countsOf(id) {
+    var c = state.counts[id] || (state.counts[id] = { like: 0, star: 0, share: 0, comment: 0 });
+    if (!c._init) {
+      var r = reactionsOf(id);
+      c.like = r.like ? 1 : 0;
+      c.star = r.star ? 1 : 0;
+      c.share = state.shares[id] || 0;
+      c.comment = (state.pending[id] || []).length;
+      c._init = 1;
+    }
+    return c;
+  }
+  function renderFeed() {
+    var feed = $("#feed");
+    if (!feed) return;
+    var posts = allPosts();
+    if (!posts.length) { feed.innerHTML = '<p class="empty">' + esc(t("feed_empty")) + "</p>"; return; }
+    feed.innerHTML = posts.map(renderPost).join("");
+    watchImages(feed);
+    hydrateSyms(feed);
+    posts.forEach(function (p) { loadCounts(p.id); });
+  }
+  function renderPost(p) {
+    var c = countsOf(p.id);
+    var r = reactionsOf(p.id);
+    var parts = [];
+    if (p.header) parts.push('<p class="post-policy">' + esc(p.header) + "</p>");
+    parts.push('<div class="post-head"><span class="post-cat">' + esc(catName(p.cat)) + '</span><span class="post-date">' + esc(fmtDate(p.ts)) + "</span></div>");
+    if (p.title) parts.push('<h3 class="post-title">' + esc(p.title) + "</h3>");
+    if (p.body) parts.push('<div class="post-body">' + bodyHtml(p.body) + "</div>");
+    if (p.kind === "gov") parts.push(renderGov());
+    if (p.kind === "series") parts.push(renderSeries());
+    if (p.url) parts.push('<a class="post-url" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">' + esc(p.url) + "</a>");
+    if (p.image && p.image.src) {
+      parts.push('<figure class="post-figure"><img loading="lazy" width="1104" height="528" alt="' + esc(p.image.alt || "") + '" data-src="' + esc(p.image.src) + '">' +
+        (p.image.caption ? '<figcaption class="post-caption">' + esc(p.image.caption) + "</figcaption>" : "") + "</figure>");
+    } else if (p.imageUrl) {
+      parts.push('<figure class="post-figure"><img loading="lazy" alt="' + esc(p.title || "") + '" data-src="' + esc(p.imageUrl) + '"></figure>');
+    }
+    if (p.videoUrl) parts.push('<figure class="post-figure"><video controls preload="none" src="' + esc(p.videoUrl) + '"></video></figure>');
+    parts.push(
+      '<div class="post-actions">' +
+      actBtn(p.id, "like", t("act_like"), c.like, r.like) +
+      actBtn(p.id, "star", t("act_star"), c.star, r.star) +
+      actBtn(p.id, "share", t("act_share"), c.share, false) +
+      actBtn(p.id, "report", t("act_report"), 0, false) +
+      actBtn(p.id, "comment", t("act_comment"), c.comment, false) +
+      "</div>" +
+      '<div class="comments" data-comments="' + esc(p.id) + '" hidden>' +
+      '<div class="comment-list" data-list="' + esc(p.id) + '"></div>' +
+      '<form class="comment-form" data-form="' + esc(p.id) + '">' +
+      '<label class="sr-only" for="c-' + esc(p.id) + '">' + esc(t("act_comment")) + "</label>" +
+      '<textarea id="c-' + esc(p.id) + '" maxlength="500" placeholder="' + esc(t("comment_ph")) + '"></textarea>' +
+      '<div class="pub-row"><button type="submit" class="btn btn-primary">' + esc(t("act_send")) + "</button>" +
+      '<button type="button" class="btn" data-opensym>' + esc(t("pub_sym")) + "</button>" +
+      '<span class="hint">' + esc(t("comment_moderated")) + "</span></div></form></div>"
+    );
+    return '<article class="post" id="post-' + esc(p.id) + '" data-postid="' + esc(p.id) + '">' + parts.join("") + "</article>";
+  }
+  function actBtn(id, act, label, n, on) {
+    return '<button type="button" class="act' + (on ? " is-on" : "") + '" data-act="' + act + '" data-id="' + esc(id) + '">' +
+      "<span>" + esc(label) + "</span>" + (act === "report" ? "" : '<span class="n">' + (n || 0) + "</span>") + "</button>";
+  }
+  function renderGov() {
+    var members = AZ.MEMBERS || [];
+    return '<p class="gov-legend">' + bodyHtml(AZ.PARTY_LEGEND || "") + "</p>" +
+      '<div class="gov-grid">' + members.map(function (m, i) {
+        var img = m.photo
+          ? '<img class="member-photo" loading="lazy" width="150" height="188" alt="' + esc(m.name) + '" data-src="' + esc(m.photo) + '">'
+          : '<div class="member-ph">' + esc(t("portrait_ph")) + "</div>";
+        return '<article class="member" data-member="' + i + '">' + img +
+          '<div class="member-name">' + esc(m.name) + "</div>" +
+          (m.sym && m.sym.length ? '<div class="member-syms">' + m.sym.map(symWrap).join("") + "</div>" : "") +
+          '<div class="member-pos">' + esc(m.pos) + "</div>" +
+          '<div class="member-note">' + esc(t("gov_note")) + "</div></article>";
+      }).join("") + "</div>";
+  }
+  function renderSeries() {
+    var s = AZ.SERIES || { items: [] };
+    return '<section class="series"><h3>' + esc(s.title || "") + '</h3><p class="series-note">' + esc(t("series_note")) + " " + esc(t("series_cutoff")) + "</p>" +
+      '<div class="series-list">' + (s.items || []).map(function (it) {
+        return '<div class="series-item" id="' + esc(it.id) + '"><div class="series-video">' + esc(t("series_missing")) + "</div>" +
+          "<h4>" + esc(it.ord) + " — " + esc(it.title) + "</h4>" +
+          '<p><strong>' + esc(t("series_look")) + ":</strong> " + esc(it.desc) + "</p></div>";
+      }).join("") + "</div></section>";
+  }
+
+  /* صور بالتأخير */
+  var imgIO = ("IntersectionObserver" in window) ? new IntersectionObserver(function (ents) {
+    ents.forEach(function (e) {
+      if (!e.isIntersecting) return;
+      var im = e.target;
+      if (im.dataset.src) { im.src = im.dataset.src; delete im.dataset.src; }
+      imgIO.unobserve(im);
+    });
+  }, { rootMargin: "500px 0px" }) : null;
+  function watchImages(root) {
+    $$("img[data-src]", root || document).forEach(function (im) {
+      if (imgIO) imgIO.observe(im);
+      else { im.src = im.dataset.src; delete im.dataset.src; }
+    });
+  }
+
+  /* العدادات من Firebase عند تفعيله */
+  function loadCounts(postId) {
+    if (!FB.isReady()) return;
+    var c = countsOf(postId);
+    if (c._fb) return;
+    c._fb = 1;
+    FB.count("likes", "postId", postId).then(function (n) { c.like = n; updateCount(postId, "like", n); }).catch(function () {});
+    FB.count("stars", "postId", postId).then(function (n) { c.star = n; updateCount(postId, "star", n); }).catch(function () {});
+    FB.count("shares", "postId", postId).then(function (n) { c.share = n; updateCount(postId, "share", n); }).catch(function () {});
+    FB.count("comments", "postId", postId).then(function (n) { c.comment = n; updateCount(postId, "comment", n); }).catch(function () {});
+  }
+  function updateCount(postId, act, n) {
+    var b = $('.act[data-act="' + act + '"][data-id="' + postId + '"] .n');
+    if (b) b.textContent = String(n);
+    var cb = $('.post[data-postid="' + postId + '"] .act[data-act="comment"] .n');
+    if (cb && act === "comment") cb.textContent = String(n);
+  }
+
+  /* الأفعال */
+  function handleAct(btn) {
+    var act = btn.getAttribute("data-act");
+    var id = btn.getAttribute("data-id");
+    var c = countsOf(id);
+    if (act === "like" || act === "star") {
+      var r = state.myReacts[id] || (state.myReacts[id] = {});
+      r[act] = !r[act];
+      S.set("react", state.myReacts);
+      var col = act === "like" ? "likes" : "stars";
+      c[act] = c._fb ? Math.max(0, (c[act] || 0) + (r[act] ? 1 : -1)) : (r[act] ? 1 : 0);
+      btn.classList.toggle("is-on", !!r[act]);
+      updateCount(id, act, c[act]);
+      if (FB.isReady()) {
+        var docId = id + "__" + deviceId();
+        if (r[act]) send(col, { postId: id, device: deviceId(), ts: Date.now() }, docId).catch(function () {});
+        else FB.del(col + "/" + docId, false).catch(function () {});
+      }
+    } else if (act === "share") {
+      var url = location.origin + location.pathname + "#post-" + id;
+      var done = function () {
+        state.shares[id] = (state.shares[id] || 0) + 1;
+        S.set("shares", state.shares);
+        if (!c._fb) c.share = state.shares[id];
+        updateCount(id, "share", c.share);
+        toast(t("share_ok"));
+        if (FB.isReady()) send("shares", { postId: id, ts: Date.now() }, id + "__" + deviceId() + "__" + Date.now()).catch(function () {});
+      };
+      if (navigator.share) {
+        navigator.share({ title: document.title, url: url }).then(done).catch(function () {});
+      } else if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(url).then(done).catch(function () { toast(t("share_fail")); });
+      } else { toast(t("share_fail")); }
+    } else if (act === "report") {
+      var text = window.prompt(t("rep_prompt"));
+      if (text == null) return;
+      text = text.trim();
+      if (!text || text.length > 500) { toast(t("rep_bad")); return; }
+      var payload = { postId: id, text: text, ts: Date.now(), device: deviceId() };
+      if (FB.isReady()) send("reports", payload, null).then(function () { toast(t("rep_ok")); }).catch(function () { toast(t("rep_ok")); });
+      else { var reps = S.get("reports", []); reps.push(payload); S.set("reports", reps); toast(t("rep_ok")); }
+    } else if (act === "comment") {
+      var box = $('.comments[data-comments="' + id + '"]');
+      if (!box) return;
+      box.hidden = !box.hidden;
+      if (!box.hidden) renderComments(id);
+    }
+  }
+  function renderComments(postId) {
+    var list = $('.comment-list[data-list="' + postId + '"]');
+    if (!list) return;
+    var items = (state.approved || []).filter(function (c) { return c.postId === postId; });
+    var pend = (state.pending[postId] || []);
+    var htmlOut = items.map(function (c) {
+      return '<div class="comment">' + bodyHtml(c.text) + "<br><small>" + esc(fmtDate(c.ts)) + "</small></div>";
+    }).join("");
+    if (pend.length) htmlOut += '<p class="hint">' + esc(t("comment_pending")) + "</p>";
+    if (!htmlOut) htmlOut = '<p class="hint">' + esc(t("comment_moderated")) + "</p>";
+    list.innerHTML = htmlOut;
+    hydrateSyms(list);
+  }
+  function submitComment(form) {
+    var id = form.getAttribute("data-form");
+    var ta = $("textarea", form);
+    var text = ta.value.trim();
+    if (!text || text.length > 500) return;
+    var payload = { postId: id, text: text, ts: Date.now(), status: "pending", device: deviceId() };
+    if (FB.isReady() && navigator.onLine) {
+      FB.add("comments", payload, null, false).then(function () {
+        ta.value = "";
+        toast(t("comment_pending"));
+      }).catch(function () { toast(t("comment_pending")); queueComment(id, text); });
+    } else {
+      queueComment(id, text);
+      ta.value = "";
+      toast(t("comment_pending"));
+    }
+  }
+  function queueComment(id, text) {
+    var p = state.pending[id] || (state.pending[id] = []);
+    p.push({ text: text, ts: Date.now() });
+    S.set("pending", state.pending);
+    if (FB.isReady()) queued({ t: "add", col: "comments", data: { postId: id, text: text, ts: Date.now(), status: "pending", device: deviceId() } });
+    countsOf(id).comment = (countsOf(id).comment || 0) + 1;
+    updateCount(id, "comment", countsOf(id).comment);
+    renderComments(id);
+  }
+
+  /* ================= الأرشيف والكورسات وحول ================= */
+  function renderArchive() {
+    var cats = $("#arc-cats");
+    if (cats && !cats.childNodes.length) {
+      cats.innerHTML = '<button type="button" class="chip" data-arccat="all">' + esc(t("arc_all")) + "</button>" +
+        (AZ.CATS || []).map(function (c) { return '<button type="button" class="chip" data-arccat="' + esc(c.id) + '">' + esc(catName(c.id)) + "</button>"; }).join("");
+    }
+    $$("[data-arccat]").forEach(function (b) { b.classList.toggle("is-on", b.getAttribute("data-arccat") === state.arcCat); });
+    var box = $("#archive-list");
+    if (!box) return;
+    var q = state.arcQuery.trim().toLowerCase();
+    var posts = allPosts().filter(function (p) {
+      if (state.arcCat !== "all" && p.cat !== state.arcCat) return false;
+      if (q && (String(p.title || "") + " " + String(p.body || "")).toLowerCase().indexOf(q) === -1) return false;
+      return true;
+    });
+    if (!posts.length) { box.innerHTML = '<p class="empty">' + esc(t("arc_none")) + "</p>"; return; }
+    var groups = {}, order = [];
+    posts.forEach(function (p) {
+      var key = String(new Date(p.ts).getFullYear()) + "-" + String(new Date(p.ts).getMonth());
+      if (!groups[key]) { groups[key] = { label: monthLabel(p.ts), items: [] }; order.push(key); }
+      groups[key].items.push(p);
+    });
+    box.innerHTML = order.map(function (k) {
+      return '<h3 class="archive-month">' + esc(groups[k].label) + "</h3>" + groups[k].items.map(function (p) {
+        var title = p.title || String(p.body || "").replace(/\[\[sym:[a-z0-9-]+\]\]/g, "").slice(0, 60);
+        return '<div class="archive-item"><a href="#post-' + esc(p.id) + '" data-goto="' + esc(p.id) + '">' + esc(title || p.id) + "</a>" +
+          '<span>' + esc(catName(p.cat)) + " · " + esc(fmtDate(p.ts)) + "</span></div>";
+      }).join("");
+    }).join("");
+  }
+  function monthLabel(ts) {
+    try { return new Intl.DateTimeFormat(LOCALE[state.lang] || "ar-MA", { month: "long", year: "numeric" }).format(new Date(ts)); }
+    catch (e) { return String(new Date(ts).getFullYear()); }
+  }
+  function renderCourses() {
+    var box = $("#courses-list");
+    if (!box) return;
+    var list = (AZ.COURSES || []).concat(state.dbCourses || []);
+    if (!list.length) { box.innerHTML = '<p class="empty">' + esc(t("crs_none")) + "</p>"; return; }
+    var stopped = isSalesStopped();
+    box.innerHTML = list.map(function (c) {
+      var img = c.image ? '<img loading="lazy" alt="' + esc(c.title) + '" data-src="' + esc(c.image) + '">' : esc(t("crs_img_ph"));
+      var link = (c.link || "").trim();
+      var btn = link
+        ? '<a class="btn btn-gold" href="' + esc(link) + '" target="_blank" rel="noopener noreferrer">' + esc(t("crs_done")) + "</a>"
+        : '<button type="button" class="btn btn-gold" data-nolink>' + esc(t("crs_done")) + "</button>";
+      return '<article class="course"><div class="course-img">' + img + '</div><div class="course-body"><h3>' + esc(c.title) + "</h3>" +
+        "<p>" + esc(c.desc || "") + "</p>" +
+        '<div class="course-meta">' + esc(t("crs_lessons")) + ": " + esc(String(c.lessons || 0)) + " · " + esc(t("crs_price")) + ": " + esc(c.price || esc(t("crs_nolink"))) + "</div>" +
+        '<div class="course-terms">' + esc(t("crs_terms")) + ": " + esc(c.terms || "—") + "</div>" +
+        (stopped ? '<p class="adm-stop">' + esc(t("rev_stopped")) + "</p>" : btn) + "</div></article>";
+    }).join("");
+    watchImages(box);
+  }
+  function renderAbout() {
+    var box = $("#about-body");
+    if (!box) return;
+    var out = "";
+    for (var i = 1; i <= 8; i++) out += "<p>" + esc(t("ab_" + i)) + "</p>";
+    box.innerHTML = out;
+  }
+
+  /* ================= البنر ================= */
+  function updateClock() {
+    var now = new Date(), loc = LOCALE[state.lang] || "ar-MA";
+    try {
+      $("#hero-date").textContent = new Intl.DateTimeFormat(loc, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
+      $("#hero-time").textContent = new Intl.DateTimeFormat(loc, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now);
+    } catch (e) {}
+  }
+  var weatherText = {};
+  function wText(code) {
+    var c = Number(code);
+    if (c === 0) return { ar: "صافٍ", fr: "Dégagé", en: "Clear" };
+    if (c <= 2) return { ar: "غائم قليلا", fr: "Peu nuageux", en: "Partly cloudy" };
+    if (c === 3) return { ar: "غائم", fr: "Couvert", en: "Overcast" };
+    if (c === 45 || c === 48) return { ar: "ضباب", fr: "Brouillard", en: "Fog" };
+    if (c >= 51 && c <= 67) return { ar: "مطر خفيف", fr: "Pluie faible", en: "Light rain" };
+    if (c >= 71 && c <= 77) return { ar: "ثلج", fr: "Neige", en: "Snow" };
+    if (c >= 80 && c <= 82) return { ar: "زخات مطر", fr: "Averses", en: "Showers" };
+    if (c >= 95) return { ar: "عاصفة رعدية", fr: "Orage", en: "Thunderstorm" };
+    return { ar: "متغير", fr: "Variable", en: "Variable" };
+  }
+  function regionFromTz() {
+    try {
+      var tz = Intl.DateTimeFormat().resolvedOptions().timeZone || "";
+      var city = tz.split("/").pop().replace(/_/g, " ");
+      return city || "—";
+    } catch (e) { return "—"; }
+  }
+  function renderHero() {
+    updateClock();
+    if (!state.lang) return;
+    var r = $("#hero-region");
+    if (r && !r.getAttribute("data-geo")) r.textContent = t("w_region") + ": " + regionFromTz();
+    var w = $("#hero-weather");
+    if (w && weatherText[state.lang] && w.getAttribute("data-code")) {
+      w.textContent = weatherText[state.lang] + " · " + w.getAttribute("data-temp") + "°C";
+    }
+  }
+  function fetchWeather(lat, lon) {
+    var w = $("#hero-weather");
+    w.textContent = t("w_loading");
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat.toFixed(2) + "&longitude=" + lon.toFixed(2) + "&current=temperature_2m,weather_code";
+    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      var cur = d.current || {};
+      var tx = wText(cur.weather_code);
+      weatherText = tx;
+      w.setAttribute("data-code", String(cur.weather_code));
+      w.setAttribute("data-temp", String(Math.round(cur.temperature_2m)));
+      w.textContent = tx[state.lang] + " · " + Math.round(cur.temperature_2m) + "°C";
+    }).catch(function () { w.textContent = t("w_fail"); });
+  }
+  function geocodeAndWeather(city) {
+    if (!navigator.onLine) { $("#hero-weather").textContent = t("w_fail"); return; }
+    var u = "https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=" + encodeURIComponent(city);
+    var w = $("#hero-weather");
+    w.textContent = t("w_loading");
+    fetch(u).then(function (r) { return r.json(); }).then(function (d) {
+      var g = d && d.results && d.results[0];
+      if (!g) throw new Error("nogeo");
+      fetchWeather(g.latitude, g.longitude);
+    }).catch(function () { w.textContent = t("w_fail"); });
+  }
+  function initWeather() {
+    var tzCity = regionFromTz();
+    geocodeAndWeather(tzCity);
+  }
+  function askGeo() {
+    if (!navigator.geolocation) { $("#hero-weather").textContent = t("w_fail"); return; }
+    navigator.geolocation.getCurrentPosition(function (pos) {
+      var lat = pos.coords.latitude, lon = pos.coords.longitude;
+      var r = $("#hero-region");
+      r.setAttribute("data-geo", "1");
+      r.textContent = t("w_region") + ": " + lat.toFixed(1) + ", " + lon.toFixed(1);
+      fetchWeather(lat, lon);
+    }, function () { toast(t("w_deny")); }, { enableHighAccuracy: false, timeout: 8000, maximumAge: 600000 });
+  }
+
+  /* ================= الإعلانات والموافقة ================= */
+  function revenueInfo() {
+    var rev = S.get("revenue", { entries: [] });
+    var now = new Date();
+    var key = now.getFullYear() + "-" + (now.getMonth() + 1);
+    var usd = 0;
+    (rev.entries || []).forEach(function (e) {
+      var d = new Date(e.ts);
+      if (d.getFullYear() + "-" + (d.getMonth() + 1) === key) usd += Number(e.usd) || 0;
+    });
+    var rate = Number(rev.rate) || (AZ.LIMITS && AZ.LIMITS.defaultRate) || 10;
+    var mad = usd * rate;
+    return { key: key, usd: usd, mad: mad, rate: rate, stopped: rev.stopped === key, cap: (AZ.LIMITS && AZ.LIMITS.capMonth) || 500 };
+  }
+  function isSalesStopped() { return revenueInfo().stopped; }
+  function renderAds() {
+    var stopped = isSalesStopped();
+    $$("[data-slot]").forEach(function (slot) {
+      var id = slot.getAttribute("data-slot");
+      var meta = (AZ.AD_SLOTS || []).filter(function (s) { return s.id === id; })[0] || {};
+      var ph = $(".ad-ph", slot);
+      if (ph) ph.textContent = meta.placeholder || "";
+      if (slot.getAttribute("data-loaded")) return;
+      var code = CFG.ads && CFG.ads[meta.net];
+      if (state.consent === "yes" && !stopped && code) {
+        // يُحمّل كود الإعلان فقط بعد الموافقة وحسب الشبكة
+        slot.setAttribute("data-loaded", "1");
+        var box = document.createElement("div");
+        box.className = "ad-live";
+        box.innerHTML = code;
+        $$("script", box).forEach(function (old) {
+          var s = document.createElement("script");
+          s.text = old.textContent;
+          if (old.src) s.src = old.src;
+          old.parentNode.replaceChild(s, old);
+        });
+        slot.appendChild(box);
+      }
+    });
+    var side = $("#ad-side-box");
+    if (side) side.style.display = stopped ? "none" : "";
+    $$("[data-slot]").forEach(function (s) { s.style.display = stopped ? "none" : ""; });
+    $$(".nets").forEach(function (n) { n.hidden = stopped; });
+    var cookie = $("#cookie-bar");
+    if (cookie) cookie.hidden = state.consent !== null;
+  }
+
+  /* ================= النوافذ ================= */
+  function openModal(id) {
+    var m = document.getElementById(id);
+    if (!m) return;
+    m.hidden = false;
+    var f = $("input, button, textarea", m);
+    if (f) f.focus({ preventScroll: true });
+  }
+  function closeModal(id) {
+    var m = document.getElementById(id);
+    if (m) m.hidden = true;
+  }
+  function openPanel(titleKey, htmlOut) {
+    $("#panel-title").textContent = t(titleKey);
+    $("#panel-body").innerHTML = htmlOut;
+    openModal("modal-panel");
+  }
+  var THEME_SWATCH = { sultani: "#0e2f55", zomorrod: "#0f4d33", malaki: "#5a1022", dhahabi: "#3d2f0f", layli: "#131c2b" };
+  function openColorPanel() {
+    var htmlOut = '<div class="theme-list">' + (AZ.THEMES || []).map(function (th) {
+      return '<button type="button" class="theme-item' + (state.theme === th.id ? " is-on" : "") + '" data-settheme="' + esc(th.id) + '">' +
+        '<span class="swatch" style="background:' + (THEME_SWATCH[th.id] || "#0e2f55") + '"></span>' +
+        "<span>" + esc(th.name) + ' <small lang="en" dir="ltr">' + esc(th.nameLat || "") + "</small></span></button>";
+    }).join("") + "</div>";
+    openPanel("btn_color", htmlOut);
+  }
+  function openBgPanel() {
+    var out = '<div class="bg-group"><button type="button" class="theme-item' + (state.bg === "none" ? " is-on" : "") + '" data-setbg="none"><span class="swatch" style="background:var(--paper)"></span><span>بدون خلفية</span></button></div>';
+    (AZ.BGS || []).forEach(function (g) {
+      out += '<div class="bg-group"><h3>' + esc(g.name) + '</h3><div class="chips">' + (g.types || []).map(function (ty, i) {
+        var id = g.id + "-" + (i + 1);
+        if (g.id === "phone") {
+          return '<label class="chip' + (state.bg === id ? " is-on" : "") + '" style="cursor:pointer">' + esc(ty) +
+            '<input type="file" accept="image/*" id="bg-upload" hidden></label>';
+        }
+        return '<button type="button" class="chip' + (state.bg === id ? " is-on" : "") + '" data-setbg="' + esc(id) + '">' + esc(ty) + "</button>";
+      }).join("") + "</div></div>";
+    });
+    openPanel("btn_bg", out);
+  }
+  function openLangPanel() {
+    var out = '<div class="lang-list">' + (AZ.LANGS || []).map(function (l) {
+      if (l.ui) {
+        return '<button type="button" class="lang-item' + (state.lang === l.id ? " is-on" : "") + '" data-setlang="' + esc(l.id) + '" lang="' + esc(l.id) + '">' +
+          "<span>" + esc(l.name) + '</span><small lang="en" dir="ltr">' + esc(l.id) + '</small></button>';
+      }
+      return '<button type="button" class="lang-item" disabled title="يحتاج مزود ترجمة آلية" lang="' + esc(l.id) + '"><span>' + esc(l.name) + '</span><small>ترجمة آلية · لم يُضبط بعد</small></button>';
+    }).join("") + "</div><p class=\"hint\">الاسم الأصلي «عاشق زينب / Achik Zineb» يبقى دائما كما هو. اللغات غير العربية والفرنسية والإنجليزية تحتاج مزود ترجمة آلية يُضبط لاحقا.</p>";
+    openPanel("btn_lang", out);
+  }
+  function compressImage(file, maxW, quality) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () {
+        var img = new Image();
+        img.onload = function () {
+          var scale = Math.min(1, maxW / img.width);
+          var c = document.createElement("canvas");
+          c.width = Math.round(img.width * scale);
+          c.height = Math.round(img.height * scale);
+          c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL("image/jpeg", quality));
+        };
+        img.onerror = reject;
+        img.src = fr.result;
+      };
+      fr.onerror = reject;
+      fr.readAsDataURL(file);
+    });
+  }
+  function setBg(id) {
+    state.bg = id;
+    applyBg();
+    closeModal("modal-panel");
+    toast(t("btn_bg"));
+  }
+
+  /* ================= مربع النشر ================= */
+  function saveDraft() {
+    S.set("draft", { body: $("#pub-body").value, cat: $("#pub-cat").value });
+  }
+  function publishPost() {
+    if (!state.owner) return;
+    var body = $("#pub-body").value.trim();
+    var cat = $("#pub-cat").value;
+    if (!body) { toast(t("pub_need")); return; }
+    var post = { cat: cat, title: "", body: body, ts: Date.now(), status: "published", kind: "text" };
+    if (post.body && post.body.length > 4000) post.body = post.body.slice(0, 4000);
+    var finish = function () {
+      $("#pub-body").value = "";
+      S.set("draft", null);
+      toast(t("publish_ok"));
+      renderFeed(); renderArchive();
+    };
+    if (FB.isReady() && FB.token) {
+      FB.add("posts", post, null, true).then(finish).catch(function () { toast(t("fb_missing")); });
+    } else {
+      post.id = "loc-" + Date.now();
+      state.dbPosts.push(post);
+      S.set("postsCache", state.dbPosts);
+      finish();
+    }
+  }
+
+  /* ================= التبويبات ================= */
+  function showView(name) {
+    state.view = name;
+    ["home", "archive", "courses", "about"].forEach(function (v) {
+      var el = document.getElementById("view-" + v);
+      if (el) el.hidden = v !== name;
+    });
+    $$(".tab").forEach(function (b) {
+      var on = b.getAttribute("data-tab") === name;
+      b.classList.toggle("is-on", on);
+      if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+    });
+    if (name === "archive") renderArchive();
+    if (name === "courses") renderCourses();
+    if (name === "about") renderAbout();
+    if (location.hash && location.hash !== "#" + name) {
+      try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
+    }
+  }
+  function gotoPost(id) {
+    showView("home");
+    var el = document.getElementById("post-" + id);
+    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+
+  /* ================= الأحداث ================= */
+  function bind() {
+    document.addEventListener("click", function (e) {
+      var el = e.target.closest ? e.target.closest("[data-action],[data-tab],[data-close],[data-settheme],[data-setbg],[data-setlang],[data-act],[data-symins],[data-symgroup],[data-arccat],[data-goto],[data-opensym],[data-nolink]") : null;
+      if (!el) return;
+      if (el.hasAttribute("data-action")) {
+        var a = el.getAttribute("data-action");
+        if (a === "open-color") openColorPanel();
+        else if (a === "open-bg") openBgPanel();
+        else if (a === "open-lang") openLangPanel();
+        return;
+      }
+      if (el.hasAttribute("data-tab")) { showView(el.getAttribute("data-tab")); return; }
+      if (el.hasAttribute("data-close")) { closeModal(el.getAttribute("data-close")); return; }
+      if (el.hasAttribute("data-settheme")) {
+        state.theme = el.getAttribute("data-settheme"); applyTheme(); closeModal("modal-panel"); html.dataset.theme = state.theme; return;
+      }
+      if (el.hasAttribute("data-setbg")) { setBg(el.getAttribute("data-setbg")); return; }
+      if (el.hasAttribute("data-setlang")) {
+        state.lang = el.getAttribute("data-setlang"); S.set("lang", state.lang); closeModal("modal-panel"); applyLang(); renderSymbolsPanel(); return;
+      }
+      if (el.hasAttribute("data-act")) { handleAct(el); return; }
+      if (el.hasAttribute("data-symins")) { insertSymbol(el.getAttribute("data-symins")); return; }
+      if (el.hasAttribute("data-symgroup")) { state.symGroup = el.getAttribute("data-symgroup"); renderSymbolsPanel(); return; }
+      if (el.hasAttribute("data-arccat")) { state.arcCat = el.getAttribute("data-arccat"); renderArchive(); return; }
+      if (el.hasAttribute("data-opensym")) {
+        var form = el.closest(".comment-form");
+        if (form) state.lastField = $("textarea", form);
+        openSymbols(); return;
+      }
+      if (el.hasAttribute("data-goto")) { e.preventDefault(); gotoPost(el.getAttribute("data-goto")); return; }
+      if (el.hasAttribute("data-nolink")) { toast(t("crs_nolink")); return; }
+    });
+    document.addEventListener("click", function (e) {
+      if (e.target.classList && e.target.classList.contains("modal")) closeModal(e.target.id);
+    });
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape") { $$(".modal").forEach(function (m) { m.hidden = true; }); }
+    });
+    document.addEventListener("focusin", function (e) {
+      var el = e.target;
+      if (el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type === "text"))) {
+        if (el.closest(".publish, .comment-form")) state.lastField = el;
+      }
+    });
+    document.addEventListener("submit", function (e) {
+      if (e.target.classList && e.target.classList.contains("comment-form")) { e.preventDefault(); submitComment(e.target); }
+    });
+    document.addEventListener("change", function (e) {
+      var el = e.target;
+      if (el.id === "bg-upload" && el.files && el.files[0]) {
+        compressImage(el.files[0], 1400, 0.7).then(function (data) {
+          if (!S.set("bgCustom", data)) { toast("الذاكرة المحلية ممتلئة"); return; }
+          state.bg = "phone-1"; applyBg(); closeModal("modal-panel");
+        }).catch(function () { toast("تعذر رفع الصورة"); });
+      }
+      if (el.id === "pub-img" && el.files && el.files[0]) {
+        var body = $("#pub-body");
+        compressImage(el.files[0], 900, 0.78).then(function (data) {
+          body.value += "\n[[img:" + data + "]]";
+        }).catch(function () {});
+      }
+    });
+    var ws = $("#sites-search");
+    if (ws) ws.addEventListener("input", function () { if (sitesLoaded) filterSites(ws.value); });
+    var ss = $("#sym-search");
+    if (ss) ss.addEventListener("input", function () { state.symQuery = ss.value; renderSymbolsPanel(); });
+    var as = $("#arc-search");
+    if (as) as.addEventListener("input", function () { state.arcQuery = as.value; renderArchive(); });
+    var geo = $("#btn-geo");
+    if (geo) geo.addEventListener("click", askGeo);
+    var pubSend = $("#pub-send");
+    if (pubSend) pubSend.addEventListener("click", publishPost);
+    var pubDraft = $("#pub-draft");
+    if (pubDraft) pubDraft.addEventListener("click", function () { saveDraft(); toast(t("draft_saved")); });
+    var pubSym = $("#pub-sym");
+    if (pubSym) pubSym.addEventListener("click", function () { state.lastField = $("#pub-body"); openSymbols(); });
+    var cookieOk = $("#cookie-ok");
+    if (cookieOk) cookieOk.addEventListener("click", function () { state.consent = "yes"; S.set("consent", "yes"); renderAds(); });
+    var cookieNo = $("#cookie-no");
+    if (cookieNo) cookieNo.addEventListener("click", function () { state.consent = "no"; S.set("consent", "no"); renderAds(); });
+    var admBtn = $("#open-admin");
+    if (admBtn) admBtn.addEventListener("click", function () {
+      if (!window.AZ_ADMIN) {
+        injectScript("/admin.js", function () { if (window.AZ_ADMIN) window.AZ_ADMIN.open(); });
+      } else window.AZ_ADMIN.open();
+    });
+    window.addEventListener("online", function () {
+      $("#offline-bar").hidden = true;
+      toast(t("online_back"));
+      flushQueue();
+    });
+    window.addEventListener("offline", function () { $("#offline-bar").hidden = false; });
+  }
+
+  /* ================= الإقلاع ================= */
+  function logVisit() {
+    var v = S.get("visits", []);
+    var today = new Date().toISOString().slice(0, 10);
+    var lang = state.lang;
+    var found = v.filter(function (x) { return x.d === today; })[0];
+    if (found) { found.n = (found.n || 1) + 1; }
+    else v.push({ d: today, n: 1, lang: lang, ref: (document.referrer ? document.referrer.split("/")[2] : "") || "direct" });
+    var cut = Date.now() - 90 * 864e5;
+    v = v.filter(function (x) { return new Date(x.d).getTime() > cut; }).slice(-400);
+    S.set("visits", v);
+  }
+  function loadRemote() {
+    if (!FB.isReady()) return;
+    FB.query("posts", "status", "published").then(function (rows) {
+      state.dbPosts = rows.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      S.set("postsCache", state.dbPosts);
+      renderFeed(); renderArchive();
+    }).catch(function () {});
+    FB.query("courses", "status", "published").then(function (rows) {
+      state.dbCourses = rows;
+      S.set("coursesCache", rows);
+      renderCourses();
+    }).catch(function () {});
+    FB.query("comments", "status", "approved").then(function (rows) {
+      state.approved = rows;
+      renderFeed();
+    }).catch(function () {});
+  }
+  function idle(fn) {
+    if ("requestIdleCallback" in window) requestIdleCallback(fn, { timeout: 2500 });
+    else setTimeout(fn, 1400);
+  }
+  function init() {
+    applyTheme();
+    applyBg();
+    var sel = $("#pub-cat");
+    if (sel) sel.innerHTML = (AZ.CATS || []).map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(catName(c.id)) + "</option>"; }).join("");
+    var draft = S.get("draft", null);
+    if (draft && $("#pub-body")) { $("#pub-body").value = draft.body || ""; if (draft.cat) $("#pub-cat").value = draft.cat; }
+    renderNetBanners();
+    bind();
+    applyLang();
+    renderAds();
+    logVisit();
+    if (!navigator.onLine) $("#offline-bar").hidden = false;
+    loadRemote();
+    flushQueue();
+    idle(function () { loadSymbols(); loadSites(); initWeather(); });
+    if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
+      navigator.serviceWorker.register("/sw.js").catch(function () {});
+    }
+    setInterval(updateClock, 1000);
+  }
+
+  window.AZ_UI = {
+    t: t, toast: toast, S: S, state: state, fb: FB, esc: esc,
+    setOwner: function (v) {
+      state.owner = !!v;
+      var box = $("#publish-box");
+      if (box) box.hidden = !state.owner;
+    },
+    refresh: function () { renderFeed(); renderArchive(); renderCourses(); renderAds(); },
+    renderFeed: renderFeed, renderCourses: renderCourses, renderArchive: renderArchive,
+    applyLang: applyLang, fmtDate: fmtDate, catName: catName, revenueInfo: revenueInfo, isSalesStopped: isSalesStopped
+  };
+
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", init);
+  else init();
 })();

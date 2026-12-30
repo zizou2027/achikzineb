@@ -1,15 +1,16 @@
 {
-  "name": "عاشق زينب - النبيلة & البروفسورة / Achik Zineb - Noble & Professore",
-  "short_name": "Achik Zineb",
-  "description": "الموقع الشخصي للبروفسورة عاشق زينب - الدار البيضاء، المغرب / Personal website of Professore Achik Zineb - Casablanca, Morocco",
+  "name": "عاشق زينب - النبيلة & البروفسورة",
+  "short_name": "عاشق زينب",
+  "description": "الموقع الشخصي للبروفسورة عاشق زينب من الدار البيضاء، المغرب.",
   "lang": "ar",
   "dir": "rtl",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#f4f6f4",
-  "theme_color": "#0f6b4f",
+  "background_color": "#eef1f5",
+  "theme_color": "#0e2f55",
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
+    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "maskable" }
   ]
 }

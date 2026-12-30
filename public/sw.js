@@ -1,44 +1,30 @@
-const CACHE = "az-v3";
-const ASSETS = [
-  "/",
-  "/index.html",
-  "/privacy.html",
-  "/terms.html",
-  "/report.html",
-  "/styles.css",
-  "/i18n.js",
-  "/app.js",
-  "/icon.svg",
-  "/manifest.webmanifest"
-];
+/* عامل الخدمة: يفتح الموقع دون إنترنت بعد أول زيارة، ولا يخزن إلا أصول الموقع نفسه */
+var CACHE = "az-v4";
+var CORE = ["/", "/index.html", "/styles.css", "/data.js", "/i18n.js", "/config.js", "/app.js", "/legal.html", "/icon.svg", "/manifest.webmanifest"];
 
-self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(ASSETS)).then(() => self.skipWaiting()));
+self.addEventListener("install", function (e) {
+  e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(CORE); }).then(function () { return self.skipWaiting(); }));
 });
-
-self.addEventListener("activate", (event) => {
-  event.waitUntil(
-    caches.keys()
-      .then((keys) => Promise.all(keys.filter((key) => key !== CACHE).map((key) => caches.delete(key))))
-      .then(() => self.clients.claim())
-  );
+self.addEventListener("activate", function (e) {
+  e.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.map(function (k) { if (k !== CACHE) return caches.delete(k); }));
+  }).then(function () { return self.clients.claim(); }));
 });
-
-// Stale-while-revalidate for same-origin GET requests.
-self.addEventListener("fetch", (event) => {
-  const { request } = event;
-  if (request.method !== "GET" || new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(
-    caches.open(CACHE).then((cache) =>
-      cache.match(request, { ignoreSearch: true }).then((cached) => {
-        const network = fetch(request)
-          .then((response) => {
-            if (response.ok) cache.put(request, response.clone());
-            return response;
-          })
-          .catch(() => cached || cache.match("/index.html"));
-        return cached || network;
-      })
-    )
-  );
+self.addEventListener("fetch", function (e) {
+  var req = e.request;
+  if (req.method !== "GET") return;
+  var url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  e.respondWith(caches.match(req).then(function (hit) {
+    var net = fetch(req).then(function (res) {
+      if (res && res.status === 200) {
+        var copy = res.clone();
+        caches.open(CACHE).then(function (c) { c.put(req, copy); });
+      }
+      return res;
+    }).catch(function () {
+      return hit || (req.mode === "navigate" ? caches.match("/index.html") : new Response("", { status: 504 }));
+    });
+    return hit || net;
+  }));
 });

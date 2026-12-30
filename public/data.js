@@ -60,19 +60,19 @@ AZ.MEMBERS = [
   { pos: "وزيرة الإسكان والتعمير والتخطيط الجهوي والمحلي واللوجستيك المكلفة بسياسة المدينة والعالم القروي", sym: ["rainbow-11"], name: "حاتم معناد", photo: "/images/people/p-hatem.jpg" },
   { pos: "الوزير المكلف بإعداد التراب الوطني وتأهيل الاستثمارات ودمج المقاولات", sym: ["rainbow-12"], name: "بسمة توفيق", photo: "/images/people/p-basma.jpg" },
   { pos: "وزير الصحة والحماية الاجتماعية", sym: ["lantern-7"], name: "البقالي هدى", photo: "/images/people/p-houda-bekkali.jpg" },
-  { pos: "وزير التنمية المستدامة والانتقال الرقمي والاقتصادي والابتكار", sym: ["rainbow-13"], name: "ناصر الموساوي", photo: null },
+  { pos: "وزير التنمية المستدامة والانتقال الرقمي والاقتصادي والابتكار", sym: ["rainbow-13"], name: "ناصر الموساوي", photo: "/images/people/p-nasser.jpg" },
   { pos: "وزيرة الميزانية والرأسمال المحلي والعلاقات نحو الخارج", sym: ["qe-10"], name: "المختار ثوبة", photo: "/images/people/p-mokhtar.jpg" },
-  { pos: "الوزير الناطق الرسمي باسم الحكومة المكلف بالحكامة العامة", sym: ["rainbow-14"], name: "بهار عز الدين", photo: null },
+  { pos: "الوزير الناطق الرسمي باسم الحكومة المكلف بالحكامة العامة", sym: ["rainbow-14"], name: "بهار عز الدين", photo: "/images/people/p-bahar.jpg" },
   { pos: "الوزير .المكلف بالعلاقات مع البرلمان والسياسات العامة", sym: ["qe-11"], name: "مهند الجندي", photo: "/images/people/p-mohannad.jpg" },
   { pos: "وزير السياحة وتهيئة المدار الحضري والجيو استراتيجي", sym: ["lantern-8"], name: "فؤاد أمين متوكل", photo: "/images/people/p-fouad.jpg" },
-  { pos: "وزيرة المغاربة المقيمين بالخارج وشؤون الاستثمار بالخارج", sym: ["lantern-9"], name: "هند مرذوخ", photo: null },
+  { pos: "وزيرة المغاربة المقيمين بالخارج وشؤون الاستثمار بالخارج", sym: ["lantern-9"], name: "هند مرذوخ", photo: "/images/people/p-hind.jpg" },
   { pos: "وزير إدارة الدفاع الوطني والحماية الاجتماعية والهياكل الأمنية", sym: ["lantern-10"], name: "صابرين نعمة ولي الدين", photo: "/images/people/p-sabrine.jpg" },
-  { pos: "وزيرة الرقمنة والخدمات العمومية", sym: ["rainbow-15"], name: "زيتون أحمد", photo: null },
-  { pos: "الوزير المندوب المكلف بالموارد البشرية والتنمية الثقافية", sym: ["turntable-6"], name: "عفوي عبد الناصر الأمين العام", photo: null },
-  { pos: "وزيرة البيئة والمياه والغابات", sym: ["lantern-11"], name: "ليالي جميلة", photo: null },
-  { pos: "الوزير المنتدب المكلف بتقييم السياسات العمومية", sym: ["combo-7"], name: "جميل بركة الدين", photo: null },
+  { pos: "وزيرة الرقمنة والخدمات العمومية", sym: ["rainbow-15"], name: "زيتون أحمد", photo: "/images/people/p-zaitoun.jpg" },
+  { pos: "الوزير المندوب المكلف بالموارد البشرية والتنمية الثقافية", sym: ["turntable-6"], name: "عفوي عبد الناصر الأمين العام", photo: "/images/people/p-afoui.jpg" },
+  { pos: "وزيرة البيئة والمياه والغابات", sym: ["lantern-11"], name: "ليالي جميلة", photo: "/images/people/p-layali.jpg" },
+  { pos: "الوزير المنتدب المكلف بتقييم السياسات العمومية", sym: ["combo-7"], name: "جميل بركة الدين", photo: "/images/people/p-jamil.jpg" },
   { pos: "رئيس الحكومة", sym: ["rainbow-16"], name: "حيدر أبو الفتوح الأمين العام", photo: "/images/people/p-haidar.jpg" },
-  { pos: "الوزير المفوض السامي القانوني التابع لرئاسة الحكومة", sym: ["combo-8"], name: "سليم بوشتاوي", photo: null }
+  { pos: "الوزير المفوض السامي القانوني التابع لرئاسة الحكومة", sym: ["combo-8"], name: "سليم بوشتاوي", photo: "/images/people/p-salim.jpg" }
 ];
 
 AZ.PARTY_LEGEND =
