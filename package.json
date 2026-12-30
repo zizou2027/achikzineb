@@ -1,0 +1,13 @@
+{
+  "name": "achikzineb",
+  "version": "1.0.0",
+  "private": true,
+  "description": "عاشق زينب - النبيلة & البروفسورة / Achik Zineb - Noble & Professore — personal static website",
+  "scripts": {
+    "dev": "node scripts/serve.mjs",
+    "build": "node scripts/build.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
