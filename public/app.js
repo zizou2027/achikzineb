@@ -46,7 +46,9 @@
     lastField: null,
     symGroup: "all",
     symQuery: "",
-    symFavOnly: false
+    symFavOnly: false,
+    postId: "",
+    portraitRemote: ""
   };
   if (!LOCALE[state.lang]) state.lang = "ar";
 
@@ -312,7 +314,10 @@
     });
     $$("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
     $$("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    $$("[data-i18n-alt]").forEach(function (el) { el.setAttribute("alt", t(el.getAttribute("data-i18n-alt"))); });
     renderNetBanners();
+    renderSitesMini();
+    renderPortrait();
     renderFeed();
     renderArchive();
     renderCourses();
@@ -338,14 +343,83 @@
   }
 
   /* ================= البنر الجانبي ================= */
-  function renderNetBanners() {
-    var box = $("#net-banners");
-    if (!box) return;
-    box.innerHTML = (AZ.NETS || []).map(function (n) {
+  function netBannersHtml() {
+    return (AZ.NETS || []).map(function (n) {
       return '<div class="net-banner" style="background:linear-gradient(135deg,' + n.color + ',' + n.color2 + ');color:' + n.fg + '">' +
         '<b lang="en" dir="ltr">' + esc(n.name) + "</b>" +
         '<small><span class="net-tag">' + esc(t("ad_label")) + "</span> · " + esc(adPlaceholder(n.id)) + "</small></div>";
     }).join("");
+  }
+  function renderNetBanners() {
+    var box = $("#net-banners");
+    if (!box) return;
+    box.innerHTML = netBannersHtml();
+  }
+  function openCarpenterPanel() {
+    openPanel("carpenter_title",
+      '<div class="tp-logo" aria-label="travaux pratique">' +
+      '<svg viewBox="0 0 260 108" width="220" height="92" focusable="false" aria-hidden="true">' +
+      '<g fill="#d9a400"><path d="M106 40 L99 17 L116 30 L130 9 L144 30 L161 17 L154 40 Z"/>' +
+      '<circle cx="99" cy="14" r="4"/><circle cx="130" cy="5" r="4.6"/><circle cx="161" cy="14" r="4"/>' +
+      '<rect x="104" y="41" width="52" height="5" rx="2"/></g>' +
+      '<text x="100" y="88" text-anchor="end" font-family="Georgia,\'Times New Roman\',serif" font-style="italic" font-size="24" fill="#a9861f">travaux</text>' +
+      '<text x="160" y="88" text-anchor="start" font-family="Georgia,\'Times New Roman\',serif" font-style="italic" font-size="24" fill="#a9861f">pratique</text>' +
+      '<g transform="translate(130 76)">' +
+      '<g transform="rotate(40)"><rect x="-27" y="-4" width="50" height="8" rx="2" fill="#e0b53c"/><path d="M23 -4 L35 0 L23 4 Z" fill="#8a5e00"/><path d="M-27 -4 h7 v8 h-7 z" fill="#c98f00"/></g>' +
+      '<g transform="rotate(-40)"><rect x="-27" y="-4" width="50" height="8" rx="2" fill="#ffd84a"/><path d="M23 -4 L35 0 L23 4 Z" fill="#8a5e00"/><path d="M-27 -4 h7 v8 h-7 z" fill="#c98f00"/></g>' +
+      "</g></svg></div>" +
+      '<p class="hint center">' + esc(t("carpenter_note")) + "</p>");
+  }
+  function openSpecPanel() {
+    openPanel("rail_spec",
+      '<p class="hint">' + esc(t("spec_hint")) + "</p>" +
+      '<div class="theme-list">' +
+      '<button type="button" class="theme-item" data-action="open-color"><span>' + esc(t("btn_color")) + "</span></button>" +
+      '<button type="button" class="theme-item" data-action="open-bg"><span>' + esc(t("btn_bg")) + "</span></button>" +
+      '<button type="button" class="theme-item" data-action="open-lang"><span>' + esc(t("btn_lang")) + "</span></button>" +
+      "</div>");
+  }
+  function openAdsPanel() {
+    openPanel("rail_ads", '<p class="hint">' + esc(t("ads_hint")) + '</p><div class="nets">' + netBannersHtml() + "</div>");
+  }
+
+  /* ================= الصورة الشخصية ================= */
+  function portraitSrc() { return state.portraitRemote || S.get("portrait", "") || ""; }
+  function renderPortrait() {
+    var box = $("#portrait");
+    if (!box) return;
+    var src = portraitSrc();
+    if (src) {
+      box.innerHTML = '<img class="portrait-img" alt="' + esc(t("portrait_cap")) + '" src="' + esc(src) + '">';
+      box.classList.add("has-img");
+    } else {
+      box.innerHTML = '<span class="portrait-ph"><svg viewBox="0 0 64 64" width="58" height="58" aria-hidden="true" focusable="false"><circle cx="32" cy="22" r="12" fill="currentColor"/><path d="M10 58c2-14 10-22 22-22s20 8 22 22z" fill="currentColor"/></svg></span>';
+      box.classList.remove("has-img");
+    }
+  }
+  function pickPortrait() {
+    if (!state.owner) { toast(t("portrait_owner")); return; }
+    var f = $("#portrait-file");
+    if (f) f.click();
+  }
+  function savePortrait(dataUrl) {
+    S.set("portrait", dataUrl);
+    renderPortrait();
+    toast(t("portrait_saved"));
+    if (FB.isReady() && state.owner) {
+      fetch(dataUrl).then(function (r) { return r.blob(); }).then(function (blob) {
+        return FB.upload(new File([blob], "portrait.jpg", { type: "image/jpeg" }), "site");
+      }).then(function (url) {
+        return FB.patch("settings/portrait", { portrait: url }, true).then(function () { state.portraitRemote = url; renderPortrait(); });
+      }).catch(function () {});
+    }
+  }
+  function loadPortraitRemote() {
+    if (!FB.isReady()) return;
+    FB.get("settings/portrait", false).then(function (d) {
+      var val = d && d.fields && FB.dec(d.fields.portrait);
+      if (val) { state.portraitRemote = val; renderPortrait(); }
+    }).catch(function () {});
   }
   function adPlaceholder(net) {
     var slot = (AZ.AD_SLOTS || []).filter(function (s) { return s.net === net; })[0];
@@ -364,7 +438,11 @@
   function loadSites() {
     if (sitesLoaded) return;
     sitesLoaded = true;
-    injectScript("/sites.js", function () { sitesList = (window.AZ && window.AZ.SITES) || []; renderSites(sitesList); });
+    injectScript("/sites.js", function () {
+      sitesList = (window.AZ && window.AZ.SITES) || [];
+      renderSitesMini();
+      renderSites(sitesList);
+    });
   }
   function renderSites(list) {
     var grid = $("#sites-grid");
@@ -401,6 +479,24 @@
       } else { chunk(); }
     }
     chunk();
+  }
+  var MINI_SITES = ["Facebook", "Instagram", "TikTok", "YouTube", "X Twitter"];
+  function renderSitesMini() {
+    var box = $("#sites-mini");
+    if (!box || !sitesList.length) return;
+    box.innerHTML = MINI_SITES.map(function (name) {
+      var s = sitesList.filter(function (x) { return x.name === name; })[0];
+      return s ? s.svg : "";
+    }).join("");
+  }
+  function toggleSites(open) {
+    var body = $("#sites-body");
+    var btn = $("#sites-toggle");
+    if (!body || !btn) return;
+    var on = typeof open === "boolean" ? open : body.hidden;
+    body.hidden = !on;
+    btn.setAttribute("aria-expanded", on ? "true" : "false");
+    if (on) loadSites();
   }
   function filterSites(q) {
     q = String(q || "").trim().toLowerCase();
@@ -561,12 +657,45 @@
     }
     return c;
   }
+  function postTitle(p) {
+    var ti = String(p.title || "").trim();
+    return ti || t("daily_title");
+  }
+  function relTime(ts) {
+    var d = Date.now() - Number(ts || 0);
+    if (!isFinite(d) || d < 0) d = 0;
+    var m = Math.floor(d / 60000);
+    if (m < 1) return t("ago_now");
+    if (m < 60) return t("ago_min").replace("{n}", String(m));
+    var h = Math.floor(m / 60);
+    if (h < 24) return h === 1 ? t("ago_hour") : t("ago_hours").replace("{n}", String(h));
+    var days = Math.floor(h / 24);
+    if (days === 1) return t("ago_day");
+    if (days === 2) return t("ago_days2");
+    return t("ago_days").replace("{n}", String(days));
+  }
+  function postThumb(p) {
+    return (p.image && p.image.src) || p.imageUrl || "/images/logo.jpg";
+  }
+  function renderCard(p) {
+    var alt = (p.image && p.image.alt) || postTitle(p);
+    return '<article class="pcard" data-postid="' + esc(p.id) + '">' +
+      '<a class="pcard-link" href="#post-' + esc(p.id) + '" data-goto="' + esc(p.id) + '">' +
+      '<span class="pcard-body">' +
+      '<span class="pcard-badge">' + esc(catName(p.cat)) + "</span>" +
+      '<span class="pcard-title">' + esc(postTitle(p)) + "</span>" +
+      '<span class="pcard-meta"><svg class="ic" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="8.4" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="M12 7.6V12l3 1.8" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>' + esc(relTime(p.ts)) + "</span>" +
+      '<span class="pcard-more"><svg class="ic" viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" focusable="false"><path d="M7 4.5h10v15l-5-3.6-5 3.6z" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg><span>' + esc(t("more")) + "</span></span>" +
+      "</span>" +
+      '<span class="pcard-thumb"><img loading="lazy" decoding="async" width="220" height="220" alt="' + esc(alt) + '" data-src="' + esc(postThumb(p)) + '"></span>' +
+      "</a></article>";
+  }
   function renderFeed() {
     var feed = $("#feed");
     if (!feed) return;
     var posts = allPosts();
     if (!posts.length) { feed.innerHTML = '<p class="empty">' + esc(t("feed_empty")) + "</p>"; return; }
-    feed.innerHTML = posts.map(renderPost).join("");
+    feed.innerHTML = posts.map(renderCard).join("");
     watchImages(feed);
     hydrateSyms(feed);
     posts.forEach(function (p) { loadCounts(p.id); });
@@ -852,27 +981,36 @@
       return city || "—";
     } catch (e) { return "—"; }
   }
+  function heroWeatherLine() {
+    var w = $("#hero-weather");
+    if (!w || !w.getAttribute("data-code")) return;
+    var parts = [esc(weatherText[state.lang]) + ' · <span dir="ltr">' + esc(w.getAttribute("data-temp")) + "°C</span>"];
+    var mx = w.getAttribute("data-max"), mn = w.getAttribute("data-min");
+    if (mx != null && mn != null) {
+      parts.push(esc(t("w_max")) + ' <span dir="ltr">' + esc(mx) + "°</span> / " + esc(t("w_min")) + ' <span dir="ltr">' + esc(mn) + "°</span>");
+    }
+    w.innerHTML = parts.join(" · ");
+  }
   function renderHero() {
     updateClock();
     if (!state.lang) return;
     var r = $("#hero-region");
     if (r && !r.getAttribute("data-geo")) r.textContent = t("w_region") + ": " + regionFromTz();
-    var w = $("#hero-weather");
-    if (w && weatherText[state.lang] && w.getAttribute("data-code")) {
-      w.textContent = weatherText[state.lang] + " · " + w.getAttribute("data-temp") + "°C";
-    }
+    heroWeatherLine();
   }
   function fetchWeather(lat, lon) {
     var w = $("#hero-weather");
     w.textContent = t("w_loading");
-    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat.toFixed(2) + "&longitude=" + lon.toFixed(2) + "&current=temperature_2m,weather_code";
+    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat.toFixed(2) + "&longitude=" + lon.toFixed(2) + "&current=temperature_2m,weather_code&daily=temperature_2m_max,temperature_2m_min&forecast_days=1&timezone=auto";
     fetch(url).then(function (r) { return r.json(); }).then(function (d) {
-      var cur = d.current || {};
+      var cur = d.current || {}, day = d.daily || {};
       var tx = wText(cur.weather_code);
       weatherText = tx;
       w.setAttribute("data-code", String(cur.weather_code));
       w.setAttribute("data-temp", String(Math.round(cur.temperature_2m)));
-      w.textContent = tx[state.lang] + " · " + Math.round(cur.temperature_2m) + "°C";
+      if (day.temperature_2m_max && day.temperature_2m_max.length) w.setAttribute("data-max", String(Math.round(day.temperature_2m_max[0])));
+      if (day.temperature_2m_min && day.temperature_2m_min.length) w.setAttribute("data-min", String(Math.round(day.temperature_2m_min[0])));
+      heroWeatherLine();
     }).catch(function () { w.textContent = t("w_fail"); });
   }
   function geocodeAndWeather(city) {
@@ -1068,27 +1206,43 @@
   /* ================= التبويبات ================= */
   function showView(name) {
     state.view = name;
-    ["home", "archive", "courses", "about"].forEach(function (v) {
+    ["home", "archive", "courses", "about", "post"].forEach(function (v) {
       var el = document.getElementById("view-" + v);
       if (el) el.hidden = v !== name;
     });
+    var tabName = name === "post" ? "home" : name;
     $$(".tab").forEach(function (b) {
-      var on = b.getAttribute("data-tab") === name;
+      var on = b.getAttribute("data-tab") === tabName;
       b.classList.toggle("is-on", on);
       if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
     });
     if (name === "archive") renderArchive();
     if (name === "courses") renderCourses();
     if (name === "about") renderAbout();
-    if (location.hash && location.hash !== "#" + name) {
+    if (name === "post") {
+      if (state.postId) { try { history.replaceState(null, "", "#post-" + state.postId); } catch (e) {} }
+    } else if (location.hash && location.hash !== "#" + name) {
       try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}
     }
   }
-  function gotoPost(id) {
-    showView("home");
-    var el = document.getElementById("post-" + id);
-    if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+  function openPost(id) {
+    state.postId = id;
+    var post = allPosts().filter(function (p) { return p.id === id; })[0];
+    var box = $("#post-full");
+    if (box) {
+      if (post) {
+        box.innerHTML = renderPost(post);
+        watchImages(box);
+        hydrateSyms(box);
+        loadCounts(post.id);
+      } else {
+        box.innerHTML = '<p class="empty">' + esc(t("post_missing")) + "</p>";
+      }
+    }
+    showView("post");
+    window.scrollTo(0, 0);
   }
+  function gotoPost(id) { openPost(id); }
 
   /* ================= الأحداث ================= */
   function bind() {
@@ -1100,6 +1254,9 @@
         if (a === "open-color") openColorPanel();
         else if (a === "open-bg") openBgPanel();
         else if (a === "open-lang") openLangPanel();
+        else if (a === "open-carpenter") openCarpenterPanel();
+        else if (a === "open-spec") openSpecPanel();
+        else if (a === "open-ads") openAdsPanel();
         return;
       }
       if (el.hasAttribute("data-tab")) { showView(el.getAttribute("data-tab")); return; }
@@ -1157,6 +1314,19 @@
     });
     var ws = $("#sites-search");
     if (ws) ws.addEventListener("input", function () { if (sitesLoaded) filterSites(ws.value); });
+    var wsTog = $("#sites-toggle");
+    if (wsTog) wsTog.addEventListener("click", function () { toggleSites(); });
+    var pBtn = $("#portrait");
+    if (pBtn) pBtn.addEventListener("click", pickPortrait);
+    var pCam = $("#portrait-cam");
+    if (pCam) pCam.addEventListener("click", pickPortrait);
+    var pFile = $("#portrait-file");
+    if (pFile) pFile.addEventListener("change", function () {
+      var file = pFile.files && pFile.files[0];
+      if (!file) return;
+      compressImage(file, 480, 0.82).then(savePortrait).catch(function () { toast(t("file_big")); });
+      pFile.value = "";
+    });
     var ss = $("#sym-search");
     if (ss) ss.addEventListener("input", function () { state.symQuery = ss.value; renderSymbolsPanel(); });
     var as = $("#arc-search");
@@ -1202,6 +1372,7 @@
   function loadRemote() {
     if (!FB.isReady()) return;
     state.counts = {};
+    loadPortraitRemote();
     FB.query("posts", "status", "published").then(function (rows) {
       state.dbPosts = rows.filter(function (p) { return p && p.status === "published"; })
         .sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
@@ -1236,6 +1407,8 @@
     if (!navigator.onLine) $("#offline-bar").hidden = false;
     loadRemote();
     flushQueue();
+    renderPortrait();
+    if (/^#post-/.test(location.hash)) openPost(location.hash.slice(6));
     idle(function () { loadSymbols(); loadSites(); initWeather(); });
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
       navigator.serviceWorker.register("/sw.js").catch(function () {});
@@ -1249,6 +1422,8 @@
       state.owner = !!v;
       var box = $("#publish-box");
       if (box) box.hidden = !state.owner;
+      var cam = $("#portrait-cam");
+      if (cam) cam.classList.toggle("is-on", state.owner);
     },
     refresh: function () { renderFeed(); renderArchive(); renderCourses(); renderAds(); loadRemote(); },
     loadRemote: loadRemote,

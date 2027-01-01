@@ -46,6 +46,16 @@ service cloud.firestore {
       allow read, write: if isAdmin();
     }
 
+    // إعدادات عامة للقراءة (مثل رابط الصورة الشخصية)، والكتابة للمديرة وحدها
+    match /settings/{key} {
+      allow read: if true;
+      allow write: if isAdmin()
+        && request.resource.data.keys().hasOnly(['portrait'])
+        && request.resource.data.portrait is string
+        && request.resource.data.portrait.size() > 0
+        && request.resource.data.portrait.size() <= 2000;
+    }
+
     // المنشورات: القراءة العامة للمنشور فقط، والكتابة والحذف للمديرة
     match /posts/{postId} {
       allow read: if resource.data.status == 'published' || isAdmin();

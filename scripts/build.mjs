@@ -8,7 +8,7 @@ const errors = [];
 const required = [
   "index.html", "legal.html", "privacy.html", "terms.html",
   "styles.css", "data.js", "sites.js", "symbols.js", "i18n.js", "firebase-config.js", "config.js",
-  "app.js", "admin.js", "sw.js", "icon.svg", "manifest.webmanifest", "robots.txt", "sitemap.xml"
+  "app.js", "admin.js", "sw.js", "icon-192.png", "icon-512.jpg", "images/logo.jpg", "manifest.webmanifest", "robots.txt", "sitemap.xml"
 ];
 const read = (f) => readFile(join(dir, f), "utf8");
 const bytes = async (f) => (await stat(join(dir, f))).size;
@@ -85,7 +85,7 @@ for (const f of required.filter((x) => x.endsWith(".html"))) {
   if (!/عاشق زينب - النبيلة &amp; البروفسورة|عاشق زينب - النبيلة & البروفسورة|عاشق زينب، النبيلة والبروفسورة|عاشق زينب، النبيلة &amp; البروفسورة/.test(html)) {
     errors.push(`${f}: must contain the original site name`);
   }
-  for (const m of html.matchAll(/data-i18n(?:-ph|-aria)?="([^"]+)"/g)) {
+  for (const m of html.matchAll(/data-i18n(?:-ph|-aria|-alt)?="([^"]+)"/g)) {
     if (!allKeys.has(m[1])) errors.push(`${f}: unknown i18n key "${m[1]}"`);
   }
 }
@@ -94,7 +94,7 @@ for (const f of required.filter((x) => x.endsWith(".html"))) {
 const indexHtml = await read("index.html");
 if (indexHtml.indexOf("/firebase-config.js") === -1) errors.push("index.html must load /firebase-config.js");
 if (indexHtml.indexOf("/firebase-config.js") > indexHtml.indexOf("/config.js")) errors.push("firebase-config.js must load before config.js");
-const core = ["index.html", "styles.css", "data.js", "i18n.js", "firebase-config.js", "config.js", "app.js"];
+const core = ["index.html", "styles.css", "data.js", "i18n.js", "symbols.js", "firebase-config.js", "config.js", "app.js"];
 let total = 0;
 const sizes = {};
 for (const f of core) { sizes[f] = await bytes(f); total += sizes[f]; }
@@ -102,7 +102,7 @@ const kb = (n) => (n / 1024).toFixed(1) + " KB";
 console.log("Page weight (immediate):");
 for (const f of core) console.log(`  ${f}: ${kb(sizes[f])}`);
 console.log(`  total: ${kb(total)}`);
-console.log(`  deferred: sites.js ${kb(await bytes("sites.js"))}, symbols.js ${kb(await bytes("symbols.js"))}, admin.js ${kb(await bytes("admin.js"))}`);
+console.log(`  deferred: sites.js ${kb(await bytes("sites.js"))}, admin.js ${kb(await bytes("admin.js"))}`);
 if (total > 300 * 1024) errors.push(`First page weight ${kb(total)} exceeds 300 KB`);
 
 console.log(`Members: ${AZ.MEMBERS.length}, with photo: ${photos.length}`);
