@@ -147,9 +147,10 @@
     });
   }
   function table(head, rows) {
-    if (!rows.length) return '<p class="empty">' + esc(t("adm_empty")) + "</p>";
+    var body = Array.isArray(rows) ? rows.join("") : String(rows || "");
+    if (!body) return '<p class="empty">' + esc(t("adm_empty")) + "</p>";
     return '<table class="adm-table"><thead><tr>' + head.map(function (h) { return "<th>" + esc(h) + "</th>"; }).join("") +
-      "</tr></thead><tbody>" + rows.join("") + "</tbody></table>";
+      "</tr></thead><tbody>" + body + "</tbody></table>";
   }
   function paneComments(p) {
     p.innerHTML = '<p class="hint">' + esc(t("comment_moderated")) + "</p>" + '<p class="empty">…</p>';

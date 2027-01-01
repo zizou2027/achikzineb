@@ -697,7 +697,7 @@
       var done = function () {
         state.shares[id] = (state.shares[id] || 0) + 1;
         S.set("shares", state.shares);
-        if (!c._fb) c.share = state.shares[id];
+        c.share = (c._fb ? (c.share || 0) : 0) + 1;
         updateCount(id, "share", c.share);
         toast(t("share_ok"));
         if (FB.isReady()) send("shares", { postId: id, ts: Date.now() }, id + "__" + deviceId() + "__" + Date.now()).catch(function () {});
