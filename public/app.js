@@ -82,11 +82,16 @@
     real: function (v) { return typeof v === "string" && v.length > 0 && v.indexOf("ضع") === -1; },
     isReady: function () { return this.real(this.cfg.apiKey) && this.real(this.cfg.projectId); },
     hasStorage: function () { return this.isReady() && this.real(this.cfg.storageBucket); },
+    origin: function (key, fallback) {
+      return (this.cfg.endpoints && this.cfg.endpoints[key]) || fallback;
+    },
     base: function () {
-      return "https://firestore.googleapis.com/v1/projects/" + encodeURIComponent(this.cfg.projectId) + "/databases/(default)/documents";
+      return this.origin("firestore", "https://firestore.googleapis.com") + "/v1/projects/" +
+        encodeURIComponent(this.cfg.projectId) + "/databases/(default)/documents";
     },
     storageBase: function () {
-      return "https://firebasestorage.googleapis.com/v0/b/" + encodeURIComponent(this.cfg.storageBucket) + "/o";
+      return this.origin("storage", "https://firebasestorage.googleapis.com") + "/v0/b/" +
+        encodeURIComponent(this.cfg.storageBucket) + "/o";
     },
     enc: function (v) {
       if (v === null || typeof v === "undefined") return { nullValue: null };
@@ -134,7 +139,7 @@
     },
     tokenRefresh: function () {
       if (!this.refreshToken) return Promise.reject(new Error("AUTH_REQUIRED"));
-      return fetch("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(this.cfg.apiKey), {
+      return fetch(this.origin("token", "https://securetoken.googleapis.com") + "/v1/token?key=" + encodeURIComponent(this.cfg.apiKey), {
         method: "POST",
         headers: { "Content-Type": "application/x-www-form-urlencoded" },
         body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(this.refreshToken)
@@ -232,7 +237,7 @@
     count: function (col, field, value) { return this.countWhere(col, [{ field: field, value: value }]); },
     signIn: function (email, pass) {
       if (!this.isReady()) return Promise.reject(new Error("FB_NOT_CONFIGURED"));
-      return fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + encodeURIComponent(this.cfg.apiKey), {
+      return fetch(this.origin("auth", "https://identitytoolkit.googleapis.com") + "/v1/accounts:signInWithPassword?key=" + encodeURIComponent(this.cfg.apiKey), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email, password: pass, returnSecureToken: true })
       }).then(FB.parse).then(function (d) {

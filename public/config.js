@@ -11,7 +11,8 @@
       projectId: v(f.projectId, "FIREBASE_PROJECT_ID"),
       storageBucket: v(f.storageBucket, "FIREBASE_STORAGE_BUCKET"),
       messagingSenderId: v(f.messagingSenderId, "FIREBASE_MESSAGING_SENDER_ID"),
-      appId: v(f.appId, "FIREBASE_APP_ID")
+      appId: v(f.appId, "FIREBASE_APP_ID"),
+      endpoints: f.endpoints || null
     },
     /* بريد حساب صاحبة الموقع في Firebase Auth: تحقق إضافي في الواجهة فقط.
        السلطة الحقيقية هي وثيقة admins/{UID} في Firestore وقواعد الأمان. */
