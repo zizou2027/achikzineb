@@ -7,7 +7,7 @@ const dir = "public";
 const errors = [];
 const required = [
   "index.html", "legal.html", "privacy.html", "terms.html",
-  "styles.css", "data.js", "sites.js", "symbols.js", "i18n.js", "config.js",
+  "styles.css", "data.js", "sites.js", "symbols.js", "i18n.js", "firebase-config.js", "config.js",
   "app.js", "admin.js", "sw.js", "icon.svg", "manifest.webmanifest", "robots.txt", "sitemap.xml"
 ];
 const read = (f) => readFile(join(dir, f), "utf8");
@@ -16,7 +16,9 @@ const bytes = async (f) => (await stat(join(dir, f))).size;
 for (const f of required) {
   try { await stat(join(dir, f)); } catch { errors.push(`Missing file: ${f}`); }
 }
-try { await stat("firestore.rules"); } catch { errors.push("Missing file: firestore.rules"); }
+for (const f of ["firestore.rules", "storage.rules", "firebase.json", "firestore.indexes.json"]) {
+  try { await stat(f); } catch { errors.push(`Missing file: ${f}`); }
+}
 
 /* الترجمة: ar/fr/en متساوية */
 const ii = { window: {} };
@@ -27,7 +29,7 @@ for (const l of langs) if (!dict?.[l]) errors.push(`Missing language: ${l}`);
 const allKeys = new Set(langs.flatMap((l) => Object.keys(dict?.[l] || {})));
 for (const key of allKeys) for (const l of langs) if (!(key in (dict?.[l] || {}))) errors.push(`Key "${key}" missing in ${l}`);
 
-/* البيانات: 46 عضوا بصور كاملة، 100 موقع، أكثر من 100 سيمبول */
+/* البيانات: 46 عضوا (الصورة تبقى فارغة حتى تصل صورتها)، 100 موقع، أكثر من 100 سيمبول */
 const ctx = {};
 ctx.window = ctx;
 vm.createContext(ctx);
@@ -35,7 +37,23 @@ for (const f of ["data.js", "sites.js", "symbols.js"]) vm.runInContext(await rea
 const AZ = ctx.AZ;
 if (AZ.MEMBERS.length !== 46) errors.push(`Members: ${AZ.MEMBERS.length} != 46`);
 const missing = AZ.MEMBERS.filter((m) => !m.photo).map((m) => m.name);
-if (missing.length) errors.push(`Members without photo: ${missing.join(", ")}`);
+console.log(`Members waiting for a photo (empty slot): ${missing.length}`);
+if (AZ.POSTS_SEED.length !== 2) errors.push(`Political seed posts must be exactly 2, got ${AZ.POSTS_SEED.length}`);
+for (const p of AZ.POSTS_SEED) {
+  if (p.cat !== "siyasa") errors.push(`${p.id}: category must be siyasa`);
+  if (p.header !== AZ.POLICY_HEADER) errors.push(`${p.id}: policy header is not verbatim`);
+}
+if (AZ.POSTS_SEED[0]?.pin !== 1 || AZ.POSTS_SEED[1]?.pin !== 2) errors.push("Posts pin order must be 1 then 2");
+if (!/\[\[sym:rainbow-0\]\]/.test(AZ.POSTS_SEED[0]?.body || "")) errors.push("Post 1 rainbow symbol missing");
+if (!/\[\[sym:success\]\]/.test(AZ.POSTS_SEED[0]?.body || "")) errors.push("Post 1 success symbol missing");
+if (AZ.POSTS_SEED[1]?.title !== "أسماء الوزراء والوزيرات المكونين للحكومة الحديثة 2027/2031") errors.push("Post 2 title is not verbatim");
+const literalSymbol = /سيمبول/.test(
+  AZ.POSTS_SEED.map((p) => `${p.title} ${p.body}`).join(" ") + AZ.PARTY_LEGEND + AZ.MEMBERS.map((m) => `${m.name} ${m.pos}`).join(" ")
+);
+if (literalSymbol) errors.push("Literal placeholder word سيمبول must not appear in posts, legend or member list");
+for (const m of AZ.MEMBERS) for (const s of m.sym || []) {
+  if (!/^(qe|rainbow-0|lantern-1|turntable-1)$/.test(s)) errors.push(`Unexpected member symbol ${s} for ${m.name}`);
+}
 const photos = AZ.MEMBERS.map((m) => m.photo).filter(Boolean);
 if (new Set(photos).size !== photos.length) errors.push("Duplicate member photo paths");
 const peopleFiles = await readdir(join(dir, "images/people"));
@@ -73,7 +91,10 @@ for (const f of required.filter((x) => x.endsWith(".html"))) {
 }
 
 /* حجم الصفحة الأولى: الأصول التي تُحمّل فورا (بلا الصور ولا الملفات المؤجلة) */
-const core = ["index.html", "styles.css", "data.js", "i18n.js", "config.js", "app.js"];
+const indexHtml = await read("index.html");
+if (indexHtml.indexOf("/firebase-config.js") === -1) errors.push("index.html must load /firebase-config.js");
+if (indexHtml.indexOf("/firebase-config.js") > indexHtml.indexOf("/config.js")) errors.push("firebase-config.js must load before config.js");
+const core = ["index.html", "styles.css", "data.js", "i18n.js", "firebase-config.js", "config.js", "app.js"];
 let total = 0;
 const sizes = {};
 for (const f of core) { sizes[f] = await bytes(f); total += sizes[f]; }

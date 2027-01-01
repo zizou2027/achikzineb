@@ -127,9 +127,9 @@
       <div class="publish" id="publish-box" hidden>
         <h2 data-i18n="pub_title">مربع النشر</h2>
         <p class="hint" data-i18n="pub_hint">النشر لصاحبة الموقع وحدها.</p>
-        <label class="sr-only" for="pub-body" data-i18n="pub_cat">التصنيف</label>
+        <label class="sr-only" for="pub-cat" data-i18n="pub_cat">التصنيف</label>
         <select id="pub-cat"></select>
-        <label class="sr-only" for="pub-body" data-i18n="pub_cat">النص</label>
+        <label class="sr-only" for="pub-body" data-i18n="pub_body">النص</label>
         <textarea id="pub-body" rows="4" maxlength="4000" placeholder="اكتب منشورك…" data-i18n-ph="pub_ph"></textarea>
         <div class="pub-row">
           <button type="button" class="btn" id="pub-sym" data-i18n="pub_sym">السيمبول</button>
@@ -232,6 +232,7 @@
 
 <script src="/data.js"></script>
 <script src="/i18n.js"></script>
+<script src="/firebase-config.js"></script>
 <script src="/config.js"></script>
 <script src="/app.js"></script>
 </body>

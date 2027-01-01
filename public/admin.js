@@ -1,12 +1,23 @@
-/* لوحة المديرة: لصاحبة الموقع وحدها بحساب Firebase Auth موثق، وحماية البيانات في firestore.rules */
+/* لوحة المديرة: لصاحبة الموقع وحدها بحساب Firebase Auth موثق.
+   الحماية الحقيقية في firestore.rules و storage.rules؛ لا يوجد أي isAdmin في المتصفح. */
 (function () {
   "use strict";
   var UI = window.AZ_UI;
   var t = UI.t, S = UI.S, FB = UI.fb, esc = UI.esc, toast = UI.toast;
   var AZ = window.AZ || {};
+  var CFG = window.AZ_CONFIG || {};
   var adm = { tab: "post", authed: false, msg: "" };
   var root = function () { return document.getElementById("admin-body"); };
 
+  function errMsg(e) {
+    var m = (e && e.message) || "";
+    if (m === "STORAGE_NOT_CONFIGURED") return "Storage غير مهيأ: أضف FIREBASE_STORAGE_BUCKET في متغيرات Vercel.";
+    if (m === "AUTH_REQUIRED") return "انتهت الجلسة. سجّلي الدخول من جديد.";
+    if (m === "FILE_TOO_LARGE") return "الملف أكبر من 10 ميغابايت.";
+    if (m.indexOf("PERMISSION_DENIED") !== -1) return "غير مسموح: تحققي من قواعد الأمان ومن وثيقة admins/UID.";
+    if (m.indexOf("ALREADY_EXISTS") !== -1) return "هذا المنشور موجود من قبل.";
+    return m || "خطأ غير معروف.";
+  }
   function open() {
     document.getElementById("modal-admin").hidden = false;
     render();
@@ -36,11 +47,17 @@
   }
   function help() {
     return '<div class="bg-group"><h3>تشغيل Firebase خطوة بخطوة</h3><ol class="hint" style="padding-inline-start:18px;margin:0">' +
-      "<li>أنشئ مشروع Firebase مجاني، وفعل <b>Authentication → Email/Password</b> وأنشئ حساب صاحبة الموقع.</li>" +
-      "<li>أنشئ قاعدة <b>Firestore</b> وانشر القواعد من الملف <code>firestore.rules</code> الموجود في المستودع.</li>" +
-      "<li>من إعدادات المشروع انسخ قيم الويب إلى <code>public/config.js</code> بدل «ضع الكود هنا».</li>" +
-      "<li>من Firestore أضف الوثيقة <code>admins/UID</code> بحيث UID هو رمز حساب صاحبة الموقع (يوضع فيه حقل <code>email</code>).</li>" +
-      "<li>لا تضع أي مفتاح سري في الكود؛ قواعد Firestore هي الحماية الحقيقية.</li></ol></div>";
+      "<li>في Firebase Console: فعّل <b>Authentication → Email/Password</b> وأنشئ حساب صاحبة الموقع (بريد + كلمة سر).</li>" +
+      "<li>أنشئ <b>Firestore Database</b> و<b>Storage</b>، ثم انشر القواعد من المستودع: " +
+      "<code>firebase deploy --only firestore:rules,firestore:indexes,storage --project PROJECT_ID</code> " +
+      "أو الصق محتوى <code>firestore.rules</code> و<code>storage.rules</code> في لوحة Firebase.</li>" +
+      "<li>من Authentication انسخ <b>UID</b> حساب صاحبة الموقع، وأنشئ في Firestore المجموعة <code>admins</code> والوثيقة <code>admins/UID</code> " +
+      "وفيها الحقل <code>email</code>. قواعد الأمان تمنع أي كتابة على <code>admins</code> من الموقع.</li>" +
+      "<li>في Vercel: Project → Settings → Environment Variables أضف القيم التالية ثم أعد النشر (Redeploy):" +
+      "<br><code>FIREBASE_API_KEY</code> و <code>FIREBASE_AUTH_DOMAIN</code> و <code>FIREBASE_PROJECT_ID</code> " +
+      "و <code>FIREBASE_STORAGE_BUCKET</code> و <code>FIREBASE_MESSAGING_SENDER_ID</code> و <code>FIREBASE_APP_ID</code> " +
+      "و <code>FIREBASE_OWNER_EMAIL</code>.</li>" +
+      "<li>قيم Firebase للويب عامة وليست سرا؛ لا تضع أي مفتاح سري في الكود. الحماية في القواعد ووثيقة <code>admins/UID</code>.</li></ol></div>";
   }
 
   /* ================= الصفحات ================= */
@@ -66,26 +83,37 @@
       '<label for="ap-title">' + esc(t("adm_p_title")) + '</label><input id="ap-title" type="text" maxlength="200">' +
       '<label for="ap-cat">' + esc(t("adm_p_cat")) + "</label>" + catSelect("ap-cat") +
       '<label for="ap-body">' + esc(t("adm_p_body")) + '</label><textarea id="ap-body" maxlength="4000"></textarea>' +
-      '<label for="ap-img">' + esc(t("adm_p_img")) + '</label><input id="ap-img" type="url" dir="ltr" placeholder="https://…">' +
+      '<label for="ap-file">' + esc(t("adm_p_img")) + ' (Storage)</label><input id="ap-file" type="file" accept="image/jpeg,image/png,image/webp,image/gif">' +
+      '<label for="ap-img">' + esc(t("adm_p_img")) + ' (URL اختياري)</label><input id="ap-img" type="url" dir="ltr" placeholder="https://…">' +
       '<label for="ap-vid">' + esc(t("adm_p_vid")) + '</label><input id="ap-vid" type="url" dir="ltr" placeholder="https://…">' +
       '<label for="ap-url">' + esc(t("adm_p_url")) + '</label><input id="ap-url" type="url" dir="ltr" placeholder="https://…">' +
       '<button type="button" class="btn btn-gold" id="ap-send">' + esc(t("adm_p_send")) + "</button>";
-    document.getElementById("ap-send").addEventListener("click", function () {
+    var send = document.getElementById("ap-send");
+    send.addEventListener("click", function () {
       var body = document.getElementById("ap-body").value.trim();
       if (!body) { toast(t("adm_need_post")); return; }
-      var data = {
-        cat: document.getElementById("ap-cat").value,
-        title: document.getElementById("ap-title").value.trim().slice(0, 200),
-        body: body, ts: Date.now(), status: "published", kind: "text",
-        imageUrl: document.getElementById("ap-img").value.trim(),
-        videoUrl: document.getElementById("ap-vid").value.trim(),
-        url: document.getElementById("ap-url").value.trim()
-      };
-      document.getElementById("ap-send").disabled = true;
-      FB.add("posts", data, null, true).then(function () {
+      var fileEl = document.getElementById("ap-file");
+      var file = fileEl && fileEl.files && fileEl.files[0];
+      var imgUrl = document.getElementById("ap-img").value.trim();
+      var cat = document.getElementById("ap-cat").value;
+      var title = document.getElementById("ap-title").value.trim().slice(0, 200);
+      send.disabled = true;
+      var chain = file ? FB.upload(file, "posts") : Promise.resolve(imgUrl);
+      chain.then(function (imageUrl) {
+        var data = {
+          cat: cat, title: title, body: body.slice(0, 4000), ts: Date.now(), status: "published", kind: "text",
+          imageUrl: imageUrl || "",
+          videoUrl: document.getElementById("ap-vid").value.trim(),
+          url: document.getElementById("ap-url").value.trim()
+        };
+        if (cat === "siyasa") data.header = AZ.POLICY_HEADER || "";
+        return FB.add("posts", data, null, true);
+      }).then(function () {
         toast(t("publish_ok"));
+        document.getElementById("ap-body").value = "";
+        document.getElementById("ap-title").value = "";
         UI.refresh();
-      }).catch(function (e) { msgBox(e.message, true); }).then(function () {
+      }).catch(function (e) { toast(errMsg(e)); }).then(function () {
         var b = document.getElementById("ap-send"); if (b) b.disabled = false;
       });
     });
@@ -115,7 +143,7 @@
       }, null, true).then(function () {
         toast(t("publish_ok"));
         UI.refresh();
-      }).catch(function (e) { toast(e.message); });
+      }).catch(function (e) { toast(errMsg(e)); });
     });
   }
   function table(head, rows) {
@@ -140,7 +168,7 @@
           '<br><button type="button" class="link-btn" data-blockc="' + esc(c._id) + '" data-device="' + esc(c.device || "") + '">' + esc(t("adm_block")) + "</button></td>" +
           "<td>" + esc(c.text || "") + "</td><td>" + esc(c.postId || "") + "</td><td>" + esc(UI.fmtDate(c.ts || Date.now())) + "</td></tr>";
       }).join(""));
-    }).catch(function (e) { p.innerHTML = msgBox(e.message, true); });
+    }).catch(function (e) { p.innerHTML = msgBox(errMsg(e), true); });
   }
   function paneReports(p) {
     p.innerHTML = '<p class="empty">…</p>';
@@ -151,7 +179,7 @@
           '<br><button type="button" class="link-btn" data-delr="' + esc(r._id) + '">' + esc(t("adm_del")) + "</button></td>" +
           "<td>" + esc(r.text || "") + "</td><td>" + esc(r.device || "") + "</td><td>" + esc(UI.fmtDate(r.ts || Date.now())) + "</td></tr>";
       }).join(""));
-    }).catch(function (e) { p.innerHTML = msgBox(e.message, true); });
+    }).catch(function (e) { p.innerHTML = msgBox(errMsg(e), true); });
   }
   /* ================= الأرباح وسقف 500 درهم ================= */
   function revData() {
@@ -178,7 +206,7 @@
       months[k].usd += Number(e.usd) || 0;
     });
     p.innerHTML =
-      '<div class="adm-kpi"><div>' + esc(t("rev_month")) + " (" + esc(t("rev_usd")) + ")<b lang=\"en\" dir=\"ltr\">" + usd.toFixed(2) + "$</b></div>" +
+      '<div class="adm-kpi"><div>' + esc(t("rev_month")) + " (" + esc(t("rev_usd")) + ')<b lang="en" dir="ltr">' + usd.toFixed(2) + "$</b></div>" +
       '<div>' + esc(t("rev_month")) + " (" + esc(t("rev_mad")) + ')<b>' + mad.toFixed(2) + " درهم</b></div>" +
       '<div>' + esc(t("rev_rate")) + '<b lang="en" dir="ltr">' + rate + "</b></div>" +
       '<div>' + esc(t("rev_cap")) + "<b>" + (lim.capMonth || 500) + " درهم</b></div></div>" +
@@ -232,20 +260,47 @@
       return "<tr><td>" + esc(x.d) + "</td><td>" + esc(String(x.n || 1)) + "</td><td>" + esc(x.lang || "") + "</td><td>" + esc(x.ref || "") + "</td></tr>";
     }));
   }
+  function pSig(x) {
+    return String(x.title || "").replace(/\s+/g, " ").trim() + "|" +
+      String(x.body || "").replace(/\[\[sym:[a-z0-9-]+\]\]/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
+  }
   function paneArchive(p) {
-    (function () {
-      var posts = UI.state.dbPosts || [];
-      var byCat = {};
-      posts.forEach(function (x) { byCat[x.cat] = (byCat[x.cat] || 0) + 1; });
-      var htmlOut = "<h3>منشورات Firebase</h3>" + table(["date", "cat", "title", ""], posts.map(function (x) {
+    var posts = (UI.state.dbPosts || []).slice().sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    var byCat = {};
+    posts.forEach(function (x) { byCat[x.cat] = (byCat[x.cat] || 0) + 1; });
+    var htmlOut = "<h3>منشورات Firebase</h3>" +
+      '<p class="hint">المنشوران السياسيان الأول والثاني ثابتان في الموقع ولا يُحذفان من هنا. استعمل الزر لحذف المنشورات التجريبية والمكررة إن وجدت في Firestore.</p>' +
+      '<button type="button" class="btn" id="adm-clean">حذف التجريبي والمكرر والمختلط</button>' +
+      table(["date", "cat", "title", ""], posts.map(function (x) {
         return "<tr><td>" + esc(UI.fmtDate(x.ts || Date.now())) + "</td><td>" + esc(UI.catName(x.cat || "")) + "</td><td>" +
           esc(x.title || String(x.body || "").slice(0, 40)) + '</td><td><button type="button" class="link-btn" data-delp="' + esc(x.id) + '">' + esc(t("adm_del")) + "</button></td></tr>";
-      }).join(""));
-      htmlOut += "<h3>العد حسب التصنيف</h3>" + table(["cat", "n"], Object.keys(byCat).map(function (k) {
+      }).join("")) +
+      "<h3>العد حسب التصنيف</h3>" + table(["cat", "n"], Object.keys(byCat).map(function (k) {
         return "<tr><td>" + esc(UI.catName(k)) + "</td><td>" + byCat[k] + "</td></tr>";
       }));
-      p.innerHTML = htmlOut;
-    })();
+    p.innerHTML = htmlOut;
+    var clean = document.getElementById("adm-clean");
+    if (clean) clean.addEventListener("click", function () {
+      var seedSigs = {};
+      (AZ.POSTS_SEED || []).forEach(function (x) { seedSigs[pSig(x)] = 1; });
+      var seen = {}, bad = [];
+      posts.forEach(function (x) {
+        var id = x.id || x._id, sig = pSig(x);
+        var isDemo = id === "pol-1" || id === "pol-2" || id === "noble-2027" || String(id).indexOf("loc-") === 0;
+        var isDup = seedSigs[sig] || seen[sig];
+        seen[sig] = 1;
+        if (isDemo || isDup) bad.push(id);
+      });
+      if (!bad.length) { toast("لا توجد منشورات تجريبية أو مكررة في Firestore."); return; }
+      if (!window.confirm("سيتم حذف " + bad.length + " منشورا تجريبيا أو مكررا من Firestore. هل تريدين المتابعة؟")) return;
+      bad.reduce(function (chain, id) {
+        return chain.then(function () { return FB.del("posts/" + id, true).catch(function () {}); });
+      }, Promise.resolve()).then(function () {
+        toast("تم حذف المنشورات التجريبية والمكررة.");
+        UI.refresh();
+        pane();
+      });
+    });
   }
 
   /* ================= الأحداث ================= */
@@ -259,37 +314,48 @@
       adm.msg = "";
       FB.signIn(em, pw).then(function () {
         return FB.get("admins/" + FB.uid, true).then(function () {
+          var oe = CFG.ownerEmail;
+          if (FB.real(oe) && FB.email && FB.email.toLowerCase() !== String(oe).toLowerCase()) throw new Error("OWNER_MISMATCH");
           adm.authed = true; adm.msg = ""; render();
           UI.setOwner(true);
         }).catch(function () {
           FB.signOut(); adm.authed = false;
-          adm.msg = "هذا الحساب ليس حساب المديرة. أضف الوثيقة admins/UID في Firestore.";
+          adm.msg = "هذا الحساب ليس حساب المديرة. أضف الوثيقة admins/UID في Firestore بقواعد الأمان المنشورة.";
           render();
         });
-      }).catch(function () { adm.msg = "بيانات الدخول غير صحيحة أو الحساب غير موجود."; render(); });
+      }).catch(function () { adm.msg = "بيانات الدخول غير صحيحة، أو الحساب غير موجود، أو Firebase غير مهيأ."; render(); });
       return;
     }
     if (el.id === "adm-logout") { FB.signOut(); adm.authed = false; UI.setOwner(false); render(); return; }
     if (el.hasAttribute("data-approve")) {
       FB.patch("comments/" + el.getAttribute("data-approve"), { status: "approved" }, true).then(function () {
         UI.refresh(); pane();
-      }).catch(function (x) { toast(x.message); });
+      }).catch(function (x) { toast(errMsg(x)); });
       return;
     }
-    if (el.hasAttribute("data-delc")) { FB.del("comments/" + el.getAttribute("data-delc"), true).then(function () { UI.refresh(); pane(); }).catch(function (x) { toast(x.message); }); return; }
+    if (el.hasAttribute("data-delc")) {
+      FB.del("comments/" + el.getAttribute("data-delc"), true).then(function () { UI.refresh(); pane(); }).catch(function (x) { toast(errMsg(x)); });
+      return;
+    }
     if (el.hasAttribute("data-blockc")) {
       var dev = el.getAttribute("data-device");
+      var cid = el.getAttribute("data-blockc");
       if (!dev) return;
-      FB.add("blocks", { device: dev, ts: Date.now() }, dev, true).then(function () { toast(t("adm_block")); }).catch(function (x) { toast(x.message); });
-      FB.del("comments/" + el.getAttribute("data-delc"), true).catch(function () {});
+      FB.add("blocks", { device: dev, ts: Date.now() }, dev, true).then(function () {
+        return cid ? FB.del("comments/" + cid, true).catch(function () {}) : null;
+      }).then(function () { toast(t("adm_block")); UI.refresh(); pane(); }).catch(function (x) { toast(errMsg(x)); });
       return;
     }
-    if (el.hasAttribute("data-delr")) { FB.del("reports/" + el.getAttribute("data-delr"), true).then(function () { pane(); }).catch(function (x) { toast(x.message); }); return; }
+    if (el.hasAttribute("data-delr")) {
+      FB.del("reports/" + el.getAttribute("data-delr"), true).then(function () { pane(); }).catch(function (x) { toast(errMsg(x)); });
+      return;
+    }
     if (el.hasAttribute("data-delp")) {
-      FB.del("posts/" + el.getAttribute("data-delp"), true).then(function () {
-        UI.state.dbPosts = (UI.state.dbPosts || []).filter(function (x) { return x.id !== el.getAttribute("data-delp"); });
+      var pid = el.getAttribute("data-delp");
+      FB.del("posts/" + pid, true).then(function () {
+        UI.state.dbPosts = (UI.state.dbPosts || []).filter(function (x) { return x.id !== pid; });
         UI.refresh(); pane();
-      }).catch(function (x) { toast(x.message); });
+      }).catch(function (x) { toast(errMsg(x)); });
       return;
     }
   });

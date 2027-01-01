@@ -1,0 +1,23 @@
+rules_version = '2';
+// قواعد أمان Firebase Storage:
+// - صور/وسائط صاحبة الموقع وحدها تحت site/**.
+// - القراءة العامة للصور المنشورة فقط، والكتابة والحذف لحساب المديرة الموثق عبر admins/{UID} في Firestore.
+// - لا يستطيع الزائر رفع أي ملف.
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isAdmin() {
+      return request.auth != null
+        && firestore.exists(/databases/(default)/documents/admins/$(request.auth.uid));
+    }
+    match /site/{allPaths=**} {
+      allow read: if true;
+      allow create, update: if isAdmin()
+        && request.resource.size <= 10 * 1024 * 1024
+        && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'));
+      allow delete: if isAdmin();
+    }
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

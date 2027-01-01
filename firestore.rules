@@ -1,8 +1,9 @@
 rules_version = '2';
 // قواعد أمان Firestore لموقع عاشق زينب - النبيلة & البروفسورة
-// القراءة العامة للمنشورات المنشورة والتعليقات الموافق عليها فقط.
-// الكتابة والحذف والإدارة لحساب صاحبة الموقع الموثق فقط: حساب Firebase Auth موجود في الوثيقة admins/{UID}
-// (تُنشأ يدويا من لوحة Firebase ولا يمكن إنشاؤها من الموقع).
+// - القراءة العامة: المنشورات المنشورة، التعليقات الموافق عليها، وعدادات الإعجاب/النجمة/المشاركة فقط.
+// - الكتابة والحذف والإدارة: حساب صاحبة الموقع الموثق فقط، عبر وثيقة admins/{UID} في Firestore.
+//   لا يوجد أي دور إداري في المتصفح/localStorage، والقواعد هي السلطة الوحيدة.
+// - الزائر يستطيع فقط: إرسال تعليق بحالة pending، تبليغ، إعجاب/نجمة/مشاركة بحدود صارمة.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -16,85 +17,115 @@ service cloud.firestore {
     function isText(v, max) {
       return v is string && v.size() > 0 && v.size() <= max;
     }
+    function isDevice(v) {
+      return v is string && v.size() >= 6 && v.size() <= 100;
+    }
+    function postAllowed(d) {
+      return d.keys().hasOnly(['cat', 'title', 'body', 'ts', 'status', 'kind', 'imageUrl', 'videoUrl', 'url', 'header', 'pin'])
+        && d.cat is string && d.cat.size() > 0 && d.cat.size() <= 40
+        && d.body is string && d.body.size() > 0 && d.body.size() <= 4000
+        && d.title is string && d.title.size() <= 200
+        && d.ts is number
+        && d.status == 'published'
+        && d.kind is string && d.kind.size() <= 20
+        && (!d.keys().hasAny(['imageUrl']) || d.imageUrl is string && d.imageUrl.size() <= 2000)
+        && (!d.keys().hasAny(['videoUrl']) || d.videoUrl is string && d.videoUrl.size() <= 2000)
+        && (!d.keys().hasAny(['url']) || d.url is string && d.url.size() <= 2000)
+        && (!d.keys().hasAny(['header']) || d.header is string && d.header.size() <= 500)
+        && (!d.keys().hasAny(['pin']) || d.pin is number);
+    }
 
-    // حسابات المديرة: تُدار من لوحة Firebase فقط
+    // حسابات المديرة: تُنشأ يدويا من لوحة Firebase ولا يمكن إنشاؤها من الموقع
     match /admins/{uid} {
-      allow read: if request.auth != null && request.auth.uid == uid;
-      allow write: if false;
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow list, write: if false;
     }
 
-    // الأجهزة المحظورة بعد تكرار المخالفات
+    // الأجهزة المحظورة: للمديرة وحدها
     match /blocks/{device} {
-      allow read, create, update, delete: if isAdmin();
+      allow read, write: if isAdmin();
     }
 
-    // المنشورات: تنشرها صاحبة الموقع وحدها
+    // المنشورات: القراءة العامة للمنشور فقط، والكتابة والحذف للمديرة
     match /posts/{postId} {
       allow read: if resource.data.status == 'published' || isAdmin();
-      allow create: if isAdmin()
-        && request.resource.data.status == 'published'
-        && request.resource.data.cat is string
-        && isText(request.resource.data.body, 4000)
-        && request.resource.data.ts is number;
-      allow update, delete: if isAdmin();
+      allow create, update: if isAdmin() && postAllowed(request.resource.data);
+      allow delete: if isAdmin();
     }
 
-    // الكورسات
+    // الكورسات: نفس مبدأ المنشورات
     match /courses/{courseId} {
       allow read: if resource.data.status == 'published' || isAdmin();
-      allow create: if isAdmin()
+      allow create, update: if isAdmin()
+        && request.resource.data.keys().hasOnly(['title', 'desc', 'lessons', 'link', 'price', 'terms', 'cat', 'status', 'ts'])
+        && isText(request.resource.data.title, 200)
+        && request.resource.data.desc is string && request.resource.data.desc.size() <= 1000
+        && request.resource.data.lessons is number
+        && request.resource.data.link is string && request.resource.data.link.size() <= 2000
+        && request.resource.data.price is string && request.resource.data.price.size() <= 80
+        && request.resource.data.terms is string && request.resource.data.terms.size() <= 300
+        && request.resource.data.cat is string && request.resource.data.cat.size() <= 40
         && request.resource.data.status == 'published'
-        && isText(request.resource.data.title, 200);
-      allow update, delete: if isAdmin();
+        && request.resource.data.ts is number;
+      allow delete: if isAdmin();
     }
 
-    // التعليقات: الزائر يكتب فقط، ولا يظهر تعليق حتى توافق المديرة، ولا كتابة من جهاز محظور
+    // التعليقات: الزائر يرسل تعليقا pending فقط، ولا يظهر حتى توافق المديرة، والحظر مطبق
     match /comments/{commentId} {
       allow read: if resource.data.status == 'approved' || isAdmin();
-      allow create: if request.resource.data.status == 'pending'
-        && request.resource.data.postId is string
-        && request.resource.data.device is string
+      allow create: if request.resource.data.keys().hasOnly(['postId', 'device', 'text', 'ts', 'status'])
+        && request.resource.data.status == 'pending'
+        && isText(request.resource.data.postId, 200)
+        && isDevice(request.resource.data.device)
         && isText(request.resource.data.text, 500)
         && request.resource.data.ts is number
         && !blocked(request.resource.data.device);
       allow update, delete: if isAdmin();
     }
 
-    // التبليغات: الزائر يبعث، والمديرة وحدها تقرأ وتحذف
+    // التبليغات: الزائر يبعث فقط، والمديرة وحدها تقرأ وتحذف
     match /reports/{reportId} {
-      allow create: if request.resource.data.postId is string
-        && request.resource.data.device is string
+      allow create: if request.resource.data.keys().hasOnly(['postId', 'device', 'text', 'ts'])
+        && isText(request.resource.data.postId, 200)
+        && isDevice(request.resource.data.device)
         && isText(request.resource.data.text, 500)
         && request.resource.data.ts is number
         && !blocked(request.resource.data.device);
       allow read, update, delete: if isAdmin();
     }
 
-    // الإعجابات والنجوم: وثيقة لكل جهاز لكل منشور، والعد عبر عدّ الوثائق
+    // الإعجابات والنجوم: وثيقة لكل جهاز لكل منشور، الإضافة والحذف فقط، بلا تعديل
     match /likes/{docId} {
       allow read: if true;
-      allow create: if request.resource.data.postId is string
-        && request.resource.data.device is string
+      allow create: if request.resource.data.keys().hasOnly(['postId', 'device', 'ts'])
+        && isText(request.resource.data.postId, 200)
+        && isDevice(request.resource.data.device)
         && request.resource.data.ts is number
         && docId == request.resource.data.postId + '__' + request.resource.data.device
         && !blocked(request.resource.data.device);
-      allow delete: if docId == resource.data.postId + '__' + resource.data.device;
+      allow update: if false;
+      allow delete: if isAdmin() || docId == resource.data.postId + '__' + resource.data.device;
     }
     match /stars/{docId} {
       allow read: if true;
-      allow create: if request.resource.data.postId is string
-        && request.resource.data.device is string
+      allow create: if request.resource.data.keys().hasOnly(['postId', 'device', 'ts'])
+        && isText(request.resource.data.postId, 200)
+        && isDevice(request.resource.data.device)
         && request.resource.data.ts is number
         && docId == request.resource.data.postId + '__' + request.resource.data.device
         && !blocked(request.resource.data.device);
-      allow delete: if docId == resource.data.postId + '__' + resource.data.device;
+      allow update: if false;
+      allow delete: if isAdmin() || docId == resource.data.postId + '__' + resource.data.device;
     }
+
+    // المشاركات: إضافة فقط من الزائر، والقراءة عامة للعد، والحذف للمديرة
     match /shares/{docId} {
       allow read: if true;
-      allow create: if request.resource.data.postId is string
-        && request.resource.data.ts is number
-        && request.resource.data.keys().hasOnly(['postId', 'ts']);
-      allow update, delete: if false;
+      allow create: if request.resource.data.keys().hasOnly(['postId', 'ts'])
+        && isText(request.resource.data.postId, 200)
+        && request.resource.data.ts is number;
+      allow update: if false;
+      allow delete: if isAdmin();
     }
 
     // كل ما لم يُذكر أعلاه ممنوع
