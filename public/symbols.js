@@ -56,7 +56,7 @@
   };
 
   var RAW = [];
-  function add(id, name, group, body) { RAW.push({ id: id, name: name, group: group, svg: body }); }
+  function add(id, name, group, body, badge) { RAW.push({ id: id, name: name, group: group, svg: body, _badge: badge }); }
 
   /* ===== أحزاب: سيمبولات الأحزاب الخاصة بالموقع (مرقمة كما في المنشور) ===== */
   add("rainbow-0", "قوس قزح خاص بالموقع", "ahzab", D.rainbow(true));
