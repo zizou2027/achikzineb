@@ -219,13 +219,12 @@
       return this.queryWhere(col, [{ field: field, value: value }], withAuth);
     },
     countWhere: function (col, filters) {
-      var sq = {
-        select: { aggregations: [{ count: { alias: "total" } }] },
-        from: [{ collectionId: col }]
-      };
+      var sq = { from: [{ collectionId: col }] };
       var w = FB.whereOf(filters);
       if (w) sq.where = w;
-      return this.req("POST", FB.base() + ":runAggregationQuery", { structuredAggregationQuery: { structuredQuery: sq } }, false)
+      return this.req("POST", FB.base() + ":runAggregationQuery", {
+        structuredAggregationQuery: { structuredQuery: sq, aggregations: [{ alias: "total", count: {} }] }
+      }, false)
         .then(function (d) {
           var row = Array.isArray(d) ? (d.filter(function (x) { return x && x.result; })[0] || d[0]) : d;
           var ag = row && row.result && row.result.aggregateFields;
