@@ -9,7 +9,7 @@
 ```bash
 npm install      # لا توجد اعتماديات، اختياري
 npm run dev      # خادم محلي على http://localhost:3000 يخدم مجلد public/
-npm run build    # يولّد firebase-config.js من متغيرات البيئة ثم يتحقق: الملفات، الترجمات، البيانات، المنشوران السياسيان، الصور المرفقة، 100 موقع، 132 سيمبول، وزن الصفحة الأولى
+npm run build    # يولّد firebase-config.js من متغيرات البيئة ثم يتحقق: الملفات، الترجمات، البيانات، المنشوران السياسيان، الصور المرفقة، 100 موقع، 100 سيمبول، وزن الصفحة الأولى
 ```
 
 النشر على Vercel تلقائي من GitHub: `buildCommand: npm run build`، `outputDirectory: public`، والرؤوس الأمنية في `vercel.json`.
@@ -29,7 +29,7 @@ public/
   app.js                منطق الواجهة + Firebase Auth/Firestore/Storage عبر REST + طابور دون إنترنت
   admin.js              لوحة المديرة (تُحمّل عند فتحها فقط)
   sites.js              أيقونات SVG مرسومة بالكود للمئة موقع (تُحمّل عند الحاجة)
-  symbols.js            لوحة السيمبول: 132 سيمبول في 32 مجموعة (تُحمّل عند الحاجة)
+  symbols.js            لوحة السيمبول: 100 سيمبول في 25 مجموعة (تُحمّل عند الحاجة)
   images/people/        صور الوزراء والوزيرات المرفقة فقط (18 صورة، 220×274 مضغوطة)؛ الباقي مربعات فارغة
   images/government-group.jpg   الصورة الجماعية للحكومة
   sw.js manifest.webmanifest icon.svg robots.txt sitemap.xml

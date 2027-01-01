@@ -65,10 +65,28 @@ for (const f of peopleFiles) if (!used.has(f)) errors.push(`Unused photo: ${f}`)
 
 if (!AZ.SITES || AZ.SITES.length !== 100) errors.push(`Sites: ${AZ.SITES ? AZ.SITES.length : 0} != 100`);
 if (AZ.SITES && new Set(AZ.SITES.map((s) => s.name)).size !== AZ.SITES.length) errors.push("Duplicate site names");
-if (!AZ.SYMBOLS || AZ.SYMBOLS.length < 100) errors.push(`Symbols: ${AZ.SYMBOLS ? AZ.SYMBOLS.length : 0} < 100`);
+/* لوحة السيمبول: 100 بالضبط، 25 نوعا × 4 أشكال مختلفة، وكل اسم عربي واضح */
+if (!AZ.SYMBOLS || AZ.SYMBOLS.length !== 100) errors.push(`Symbols: ${AZ.SYMBOLS ? AZ.SYMBOLS.length : 0} != 100`);
 if (AZ.SYMBOLS && new Set(AZ.SYMBOLS.map((s) => s.id)).size !== AZ.SYMBOLS.length) errors.push("Duplicate symbol ids");
-const symIds = new Set((AZ.SYMBOLS || []).map((s) => s.id));
+if (AZ.SYMBOLS && new Set(AZ.SYMBOLS.map((s) => s.svg)).size !== AZ.SYMBOLS.length) errors.push("Duplicate symbol shapes");
+if (AZ.SYMBOLS && new Set(AZ.SYMBOLS.map((s) => s.name)).size !== AZ.SYMBOLS.length) errors.push("Duplicate symbol names");
+if (!AZ.SYM_GROUPS || AZ.SYM_GROUPS.length !== 25) errors.push(`Symbol groups: ${AZ.SYM_GROUPS ? AZ.SYM_GROUPS.length : 0} != 25`);
+for (const g of AZ.SYM_GROUPS || []) {
+  const n = (AZ.SYMBOLS || []).filter((s) => s.group === g.id).length;
+  if (n !== 4) errors.push(`Symbol group ${g.id}: ${n} != 4`);
+}
+for (const s of AZ.SYMBOLS || []) {
+  if (!/[\u0600-\u06FF]/.test(s.name)) errors.push(`Symbol name is not Arabic: ${s.id}`);
+  if (!s.svg || !/^</.test(s.svg)) errors.push(`Symbol has no drawing: ${s.id}`);
+}
+const legacy = AZ.SYM_LEGACY || [];
+const symIds = new Set([...(AZ.SYMBOLS || []), ...legacy].map((s) => s.id));
+if (!symIds.has("success")) errors.push("Legacy post symbol success is missing");
 for (const m of AZ.MEMBERS) for (const s of m.sym || []) if (!symIds.has(s)) errors.push(`Unknown member symbol: ${s}`);
+const usedText = AZ.POSTS_SEED.map((p) => `${p.title} ${p.body}`).join(" ") + " " + AZ.PARTY_LEGEND;
+for (const m of usedText.matchAll(/\[\[sym:([a-z0-9-]+)\]\]/g)) {
+  if (!symIds.has(m[1])) errors.push(`Used symbol definition missing: ${m[1]}`);
+}
 if (!AZ.SERIES || AZ.SERIES.items.length !== 5) errors.push("Series must have 5 items");
 if (!AZ.COURSES || AZ.COURSES.length < 1) errors.push("No courses");
 if (!AZ.THEMES || AZ.THEMES.length < 5) errors.push("Themes missing");
@@ -106,7 +124,7 @@ console.log(`  deferred: sites.js ${kb(await bytes("sites.js"))}, symbols.js ${k
 if (total > 300 * 1024) errors.push(`First page weight ${kb(total)} exceeds 300 KB`);
 
 console.log(`Members: ${AZ.MEMBERS.length}, with photo: ${photos.length}`);
-console.log(`Sites: ${AZ.SITES.length}, symbols: ${AZ.SYMBOLS.length} in ${AZ.SYM_GROUPS.length} groups`);
+console.log(`Sites: ${AZ.SITES.length}, symbols: ${AZ.SYMBOLS.length} in ${AZ.SYM_GROUPS.length} groups (+${legacy.length} legacy)`);
 if (errors.length) {
   console.error("\nBuild checks failed:");
   for (const e of errors) console.error("  - " + e);
