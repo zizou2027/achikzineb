@@ -38,8 +38,11 @@
     shares: S.get("shares", {}),
     counts: {},
     pending: S.get("pending", {}),
-    dbPosts: S.get("postsCache", []),
-    dbCourses: S.get("coursesCache", []),
+    dbPosts: [],
+    dbCourses: [],
+    approved: [],
+    pubImage: null,
+    pubVideo: null,
     lastField: null,
     symGroup: "all",
     symQuery: "",
@@ -68,43 +71,102 @@
     toast._tm = setTimeout(function () { el.hidden = true; }, 2800);
   }
 
-  /* ================= Firebase عبر REST (بلا تحميل أي مكتبة) ================= */
+  /* ================= Firebase REST: Auth + Firestore + Storage ================= */
   var FB = {
     cfg: CFG.firebase || {},
     token: null,
+    refreshToken: null,
+    tokenExp: 0,
     uid: null,
-    isReady: function () {
-      var c = this.cfg;
-      function real(v) { return v && typeof v === "string" && v.indexOf("ضع") === -1; }
-      return !!(real(c.apiKey) && real(c.projectId));
+    email: null,
+    real: function (v) { return typeof v === "string" && v.length > 0 && v.indexOf("ضع") === -1; },
+    isReady: function () { return this.real(this.cfg.apiKey) && this.real(this.cfg.projectId); },
+    hasStorage: function () { return this.isReady() && this.real(this.cfg.storageBucket); },
+    base: function () {
+      return "https://firestore.googleapis.com/v1/projects/" + encodeURIComponent(this.cfg.projectId) + "/databases/(default)/documents";
     },
-    base: function () { return "https://firestore.googleapis.com/v1/projects/" + this.cfg.projectId + "/databases/(default)/documents"; },
+    storageBase: function () {
+      return "https://firebasestorage.googleapis.com/v0/b/" + encodeURIComponent(this.cfg.storageBucket) + "/o";
+    },
     enc: function (v) {
+      if (v === null || typeof v === "undefined") return { nullValue: null };
       if (typeof v === "string") return { stringValue: v };
       if (typeof v === "boolean") return { booleanValue: v };
       if (typeof v === "number") return Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
+      if (Array.isArray(v)) return { arrayValue: { values: v.map(FB.enc) } };
       return { nullValue: null };
     },
     dec: function (f) {
       if (!f) return null;
       if ("stringValue" in f) return f.stringValue;
       if ("integerValue" in f) return Number(f.integerValue);
-      if ("doubleValue" in f) return f.doubleValue;
+      if ("doubleValue" in f) return Number(f.doubleValue);
       if ("booleanValue" in f) return f.booleanValue;
+      if ("nullValue" in f) return null;
+      if ("arrayValue" in f) return (f.arrayValue.values || []).map(FB.dec);
+      if ("mapValue" in f) {
+        var m = {}, mf = f.mapValue.fields || {};
+        Object.keys(mf).forEach(function (k) { m[k] = FB.dec(mf[k]); });
+        return m;
+      }
       return null;
     },
     doc: function (d) {
-      var out = { _id: d.name ? d.name.split("/").pop() : "" };
+      var id = d.name ? String(d.name).split("/").pop() : "";
+      var out = { _id: id, id: id };
       var f = d.fields || {};
       Object.keys(f).forEach(function (k) { out[k] = FB.dec(f[k]); });
       return out;
     },
+    parse: function (res) {
+      return res.text().then(function (txt) {
+        var data = null;
+        if (txt) { try { data = JSON.parse(txt); } catch (e) { throw new Error("FB_BAD_JSON"); } }
+        if (!res.ok || (data && data.error)) {
+          var src = (data && data.error) || {};
+          var err = new Error(src.message || ("HTTP " + res.status));
+          err.status = res.status;
+          err.code = src.status || "";
+          throw err;
+        }
+        return data;
+      });
+    },
+    tokenRefresh: function () {
+      if (!this.refreshToken) return Promise.reject(new Error("AUTH_REQUIRED"));
+      return fetch("https://securetoken.googleapis.com/v1/token?key=" + encodeURIComponent(this.cfg.apiKey), {
+        method: "POST",
+        headers: { "Content-Type": "application/x-www-form-urlencoded" },
+        body: "grant_type=refresh_token&refresh_token=" + encodeURIComponent(this.refreshToken)
+      }).then(FB.parse).then(function (d) {
+        FB.token = d.id_token;
+        if (d.refresh_token) FB.refreshToken = d.refresh_token;
+        FB.uid = d.user_id || FB.uid;
+        FB.tokenExp = Date.now() + (Number(d.expires_in) || 3600) * 1000;
+        return FB.token;
+      });
+    },
+    ensureToken: function () {
+      if (this.token && Date.now() < this.tokenExp - 30000) return Promise.resolve(this.token);
+      if (this.refreshToken) return this.tokenRefresh();
+      return Promise.reject(new Error("AUTH_REQUIRED"));
+    },
     req: function (method, url, body, withAuth) {
-      var headers = { "Content-Type": "application/json" };
-      if (withAuth && FB.token) headers.Authorization = "Bearer " + FB.token;
-      return fetch(url, { method: method, headers: headers, body: body ? JSON.stringify(body) : undefined })
-        .then(function (r) { return r.json(); })
-        .then(function (d) { if (d && d.error) throw new Error(d.error.message || "fb"); return d; });
+      function run(tok) {
+        var headers = {};
+        if (body != null) headers["Content-Type"] = "application/json";
+        if (tok) headers.Authorization = "Bearer " + tok;
+        return fetch(url, { method: method, headers: headers, body: body != null ? JSON.stringify(body) : undefined });
+      }
+      function attempt(retried) {
+        return (withAuth ? FB.ensureToken() : Promise.resolve(null)).then(run).then(function (r) {
+          if (withAuth && r.status === 401 && !retried && FB.refreshToken) {
+            return FB.tokenRefresh().then(function () { return attempt(true); });
+          }
+          return FB.parse(r);
+        });
+      }
+      return attempt(false);
     },
     add: function (col, data, id, withAuth) {
       var fields = {};
@@ -113,54 +175,98 @@
       return this.req("POST", url, { fields: fields }, withAuth);
     },
     patch: function (path, data, withAuth) {
-      var fields = {};
-      Object.keys(data).forEach(function (k) { fields[k] = FB.enc(data[k]); });
-      return this.req("PATCH", FB.base() + "/" + path, { fields: fields }, withAuth);
+      var fields = {}, names = Object.keys(data);
+      names.forEach(function (k) { fields[k] = FB.enc(data[k]); });
+      var qs = names.map(function (k) { return "updateMask.fieldPaths=" + encodeURIComponent(k); }).join("&");
+      return this.req("PATCH", FB.base() + "/" + path + (qs ? "?" + qs : ""), { fields: fields }, withAuth);
     },
     del: function (path, withAuth) { return this.req("DELETE", FB.base() + "/" + path, null, withAuth); },
     get: function (path, withAuth) { return this.req("GET", FB.base() + "/" + path, null, withAuth); },
     list: function (col, withAuth) {
-      return this.req("GET", FB.base() + "/" + col + "?pageSize=200", null, withAuth).then(function (d) {
-        return (d.documents || []).map(FB.doc);
+      var all = [];
+      function page(token) {
+        var url = FB.base() + "/" + col + "?pageSize=200" + (token ? "&pageToken=" + encodeURIComponent(token) : "");
+        return FB.req("GET", url, null, withAuth).then(function (d) {
+          (d.documents || []).forEach(function (x) { all.push(FB.doc(x)); });
+          if (d.nextPageToken) return page(d.nextPageToken);
+          return all;
+        });
+      }
+      return page("");
+    },
+    whereOf: function (filters) {
+      var list = (filters || []).map(function (f) {
+        return { fieldFilter: { field: { fieldPath: f.field }, op: "EQUAL", value: FB.enc(f.value) } };
+      });
+      if (!list.length) return null;
+      if (list.length === 1) return list[0];
+      return { compositeFilter: { op: "AND", filters: list } };
+    },
+    queryWhere: function (col, filters, withAuth) {
+      var sq = { from: [{ collectionId: col }], limit: 300 };
+      var w = FB.whereOf(filters);
+      if (w) sq.where = w;
+      return this.req("POST", FB.base() + ":runQuery", { structuredQuery: sq }, !!withAuth).then(function (rows) {
+        return (rows || []).filter(function (r) { return r && r.document; }).map(function (r) { return FB.doc(r.document); });
       });
     },
     query: function (col, field, value, withAuth) {
-      var q = {
-        structuredQuery: {
-          from: [{ collectionId: col }],
-          where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } },
-          limit: 300
-        }
-      };
-      return this.req("POST", FB.base() + ":runQuery", q, !!withAuth).then(function (rows) {
-        return rows.filter(function (r) { return r.document; }).map(function (r) { return FB.doc(r.document); });
-      });
+      return this.queryWhere(col, [{ field: field, value: value }], withAuth);
     },
-    count: function (col, field, value) {
-      var q = {
-        structuredAggregationQuery: {
-          structuredQuery: {
-            select: { aggregations: [{ count: { alias: "total" } }] },
-            from: [{ collectionId: col }],
-            where: { fieldFilter: { field: { fieldPath: field }, op: "EQUAL", value: { stringValue: value } } }
-          }
-        }
+    countWhere: function (col, filters) {
+      var sq = {
+        select: { aggregations: [{ count: { alias: "total" } }] },
+        from: [{ collectionId: col }]
       };
-      return this.req("POST", FB.base() + ":runAggregationQuery", q, false).then(function (d) {
-        try { return Number(d[0].result.aggregateFields.total.integerValue); } catch (e) { return 0; }
-      });
+      var w = FB.whereOf(filters);
+      if (w) sq.where = w;
+      return this.req("POST", FB.base() + ":runAggregationQuery", { structuredAggregationQuery: { structuredQuery: sq } }, false)
+        .then(function (d) {
+          var row = Array.isArray(d) ? (d.filter(function (x) { return x && x.result; })[0] || d[0]) : d;
+          var ag = row && row.result && row.result.aggregateFields;
+          if (!ag) return 0;
+          var t = ag.total || ag.count || ag[Object.keys(ag)[0]];
+          return Number((t && (t.integerValue || t.doubleValue)) || 0);
+        });
     },
+    count: function (col, field, value) { return this.countWhere(col, [{ field: field, value: value }]); },
     signIn: function (email, pass) {
+      if (!this.isReady()) return Promise.reject(new Error("FB_NOT_CONFIGURED"));
       return fetch("https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=" + encodeURIComponent(this.cfg.apiKey), {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ email: email, password: pass, returnSecureToken: true })
-      }).then(function (r) { return r.json(); }).then(function (d) {
-        if (d.error) throw new Error(d.error.message || "auth");
-        FB.token = d.idToken; FB.uid = d.localId; FB.email = d.email;
+      }).then(FB.parse).then(function (d) {
+        FB.token = d.idToken;
+        FB.refreshToken = d.refreshToken;
+        FB.uid = d.localId;
+        FB.email = d.email;
+        FB.tokenExp = Date.now() + (Number(d.expiresIn) || 3600) * 1000;
         return d;
       });
     },
-    signOut: function () { this.token = null; this.uid = null; this.email = null; }
+    signOut: function () {
+      this.token = null; this.refreshToken = null; this.tokenExp = 0; this.uid = null; this.email = null;
+    },
+    upload: function (file, folder) {
+      if (!this.hasStorage()) return Promise.reject(new Error("STORAGE_NOT_CONFIGURED"));
+      if (!file) return Promise.reject(new Error("NO_FILE"));
+      if (file.size > 10 * 1024 * 1024) return Promise.reject(new Error("FILE_TOO_LARGE"));
+      if (file.type && !/^(image|video)\//.test(file.type)) return Promise.reject(new Error("BAD_FILE_TYPE"));
+      return this.ensureToken().then(function (tok) {
+        var safe = String(file.name || "media").replace(/[^a-zA-Z0-9._-]/g, "_").slice(-80);
+        var path = "site/" + (folder || "posts") + "/" + Date.now() + "-" + Math.random().toString(36).slice(2, 7) + "-" + safe;
+        var url = FB.storageBase() + "?uploadType=media&name=" + encodeURIComponent(path);
+        return fetch(url, {
+          method: "POST",
+          headers: { "Authorization": "Bearer " + tok, "Content-Type": file.type || "application/octet-stream" },
+          body: file
+        }).then(FB.parse).then(function (d) {
+          var token = d && d.downloadTokens ? String(d.downloadTokens).split(",")[0] : "";
+          if (!token) throw new Error("STORAGE_NO_TOKEN");
+          return FB.storageBase() + "/" + encodeURIComponent(path) + "?alt=media&token=" + encodeURIComponent(token);
+        });
+      });
+    }
   };
 
   /* طابور الإرسال دون إنترنت */
@@ -384,12 +490,38 @@
 
   /* ================= منشورات ================= */
   var EXTRA_CATS = [];
+  function postSig(p) {
+    return String(p.title || "").replace(/\s+/g, " ").trim() + "|" +
+      String(p.body || "").replace(/\[\[sym:[a-z0-9-]+\]\]/g, "").replace(/\s+/g, " ").trim().slice(0, 300);
+  }
+  function postRank(p) {
+    if (p.id === "pol-1") return 1;
+    if (p.id === "pol-2") return 2;
+    return 100;
+  }
   function allPosts() {
     var seeds = (AZ.POSTS_SEED || []).map(function (p) { return Object.assign({}, p); });
-    var ids = {};
-    seeds.forEach(function (p) { ids[p.id] = 1; });
-    var extra = (state.dbPosts || []).filter(function (p) { return p && p.id && !ids[p.id] && p.status !== "draft"; });
-    return seeds.concat(extra).sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    var ids = {}, sigs = {};
+    seeds.forEach(function (p) { ids[p.id] = 1; sigs[postSig(p)] = 1; });
+    var extra = [];
+    (state.dbPosts || []).forEach(function (p) {
+      if (!p) return;
+      var id = p.id || p._id;
+      if (!id || ids[id]) return;
+      if (p.status && p.status !== "published") return;
+      if (String(id).indexOf("loc-") === 0 || id === "noble-2027") return;
+      var sig = postSig(p);
+      if (sigs[sig]) return;
+      ids[id] = 1;
+      sigs[sig] = 1;
+      p.id = id;
+      extra.push(p);
+    });
+    return seeds.concat(extra).sort(function (a, b) {
+      var ra = postRank(a), rb = postRank(b);
+      if (ra !== rb) return ra - rb;
+      return (b.ts || 0) - (a.ts || 0);
+    });
   }
   function catName(id) { return t("cat_" + id) !== "cat_" + id ? t("cat_" + id) : id; }
   function fmtDate(ts) {
@@ -439,7 +571,8 @@
     var c = countsOf(p.id);
     var r = reactionsOf(p.id);
     var parts = [];
-    if (p.header) parts.push('<p class="post-policy">' + esc(p.header) + "</p>");
+    var header = p.header || (p.cat === "siyasa" ? (AZ.POLICY_HEADER || "") : "");
+    if (header) parts.push('<p class="post-policy">' + esc(header) + "</p>");
     parts.push('<div class="post-head"><span class="post-cat">' + esc(catName(p.cat)) + '</span><span class="post-date">' + esc(fmtDate(p.ts)) + "</span></div>");
     if (p.title) parts.push('<h3 class="post-title">' + esc(p.title) + "</h3>");
     if (p.body) parts.push('<div class="post-body">' + bodyHtml(p.body) + "</div>");
@@ -447,10 +580,10 @@
     if (p.kind === "series") parts.push(renderSeries());
     if (p.url) parts.push('<a class="post-url" href="' + esc(p.url) + '" target="_blank" rel="noopener noreferrer">' + esc(p.url) + "</a>");
     if (p.image && p.image.src) {
-      parts.push('<figure class="post-figure"><img loading="lazy" width="1104" height="528" alt="' + esc(p.image.alt || "") + '" data-src="' + esc(p.image.src) + '">' +
+      parts.push('<figure class="post-figure"><img loading="lazy" decoding="async" width="1104" height="528" alt="' + esc(p.image.alt || "") + '" data-src="' + esc(p.image.src) + '">' +
         (p.image.caption ? '<figcaption class="post-caption">' + esc(p.image.caption) + "</figcaption>" : "") + "</figure>");
     } else if (p.imageUrl) {
-      parts.push('<figure class="post-figure"><img loading="lazy" alt="' + esc(p.title || "") + '" data-src="' + esc(p.imageUrl) + '"></figure>');
+      parts.push('<figure class="post-figure"><img loading="lazy" decoding="async" alt="' + esc(p.title || "") + '" data-src="' + esc(p.imageUrl) + '"></figure>');
     }
     if (p.videoUrl) parts.push('<figure class="post-figure"><video controls preload="none" src="' + esc(p.videoUrl) + '"></video></figure>');
     parts.push(
@@ -481,13 +614,14 @@
     return '<p class="gov-legend">' + bodyHtml(AZ.PARTY_LEGEND || "") + "</p>" +
       '<div class="gov-grid">' + members.map(function (m, i) {
         var img = m.photo
-          ? '<img class="member-photo" loading="lazy" width="150" height="188" alt="' + esc(m.name) + '" data-src="' + esc(m.photo) + '">'
-          : '<div class="member-ph">' + esc(t("portrait_ph")) + "</div>";
-        return '<article class="member" data-member="' + i + '">' + img +
-          '<div class="member-name">' + esc(m.name) + "</div>" +
-          (m.sym && m.sym.length ? '<div class="member-syms">' + m.sym.map(symWrap).join("") + "</div>" : "") +
-          '<div class="member-pos">' + esc(m.pos) + "</div>" +
-          '<div class="member-note">' + esc(t("gov_note")) + "</div></article>";
+          ? '<img class="member-photo" loading="lazy" decoding="async" width="150" height="188" alt="' + esc(m.name) + '" data-src="' + esc(m.photo) + '">'
+          : '<div class="member-ph" role="img" aria-label="' + esc(t("member_ph")) + '">' + esc(t("member_ph")) + "</div>";
+        var syms = (m.sym && m.sym.length) ? '<span class="member-syms">' + m.sym.map(symWrap).join("") + "</span>" : "";
+        return '<article class="member" data-member="' + i + '">' +
+          '<div class="member-name">' + syms + "<span>" + esc(m.name) + "</span></div>" +
+          '<div class="member-pos">' + esc(m.pos) + "</div>" + img +
+          (m.photo ? '<div class="member-note">' + esc(t("gov_note")) + "</div>" : "") +
+          "</article>";
       }).join("") + "</div>";
   }
   function renderSeries() {
@@ -508,7 +642,7 @@
       if (im.dataset.src) { im.src = im.dataset.src; delete im.dataset.src; }
       imgIO.unobserve(im);
     });
-  }, { rootMargin: "500px 0px" }) : null;
+  }, { rootMargin: "120px 0px" }) : null;
   function watchImages(root) {
     $$("img[data-src]", root || document).forEach(function (im) {
       if (imgIO) imgIO.observe(im);
@@ -525,7 +659,8 @@
     FB.count("likes", "postId", postId).then(function (n) { c.like = n; updateCount(postId, "like", n); }).catch(function () {});
     FB.count("stars", "postId", postId).then(function (n) { c.star = n; updateCount(postId, "star", n); }).catch(function () {});
     FB.count("shares", "postId", postId).then(function (n) { c.share = n; updateCount(postId, "share", n); }).catch(function () {});
-    FB.count("comments", "postId", postId).then(function (n) { c.comment = n; updateCount(postId, "comment", n); }).catch(function () {});
+    FB.countWhere("comments", [{ field: "postId", value: postId }, { field: "status", value: "approved" }])
+      .then(function (n) { c.comment = n; updateCount(postId, "comment", n); }).catch(function () {});
   }
   function updateCount(postId, act, n) {
     var b = $('.act[data-act="' + act + '"][data-id="' + postId + '"] .n');
@@ -892,25 +1027,38 @@
   }
   function publishPost() {
     if (!state.owner) return;
+    if (!FB.isReady()) { toast(t("fb_missing")); return; }
     var body = $("#pub-body").value.trim();
     var cat = $("#pub-cat").value;
     if (!body) { toast(t("pub_need")); return; }
-    var post = { cat: cat, title: "", body: body, ts: Date.now(), status: "published", kind: "text" };
-    if (post.body && post.body.length > 4000) post.body = post.body.slice(0, 4000);
-    var finish = function () {
-      $("#pub-body").value = "";
-      S.set("draft", null);
-      toast(t("publish_ok"));
-      renderFeed(); renderArchive();
-    };
-    if (FB.isReady() && FB.token) {
-      FB.add("posts", post, null, true).then(finish).catch(function () { toast(t("fb_missing")); });
-    } else {
-      post.id = "loc-" + Date.now();
-      state.dbPosts.push(post);
-      S.set("postsCache", state.dbPosts);
-      finish();
+    var btn = $("#pub-send");
+    if (btn) btn.disabled = true;
+    var imageUrl = "", videoUrl = "";
+    var chain = Promise.resolve();
+    if (state.pubImage) {
+      chain = chain.then(function () { return FB.upload(state.pubImage, "posts").then(function (u) { imageUrl = u; }); });
     }
+    if (state.pubVideo) {
+      chain = chain.then(function () { return FB.upload(state.pubVideo, "posts").then(function (u) { videoUrl = u; }); });
+    }
+    chain.then(function () {
+      var post = { cat: cat, title: "", body: body.slice(0, 4000), ts: Date.now(), status: "published", kind: "text" };
+      if (cat === "siyasa") post.header = AZ.POLICY_HEADER || "";
+      if (imageUrl) post.imageUrl = imageUrl;
+      if (videoUrl) post.videoUrl = videoUrl;
+      var u = $("#pub-url");
+      if (u && u.value.trim()) post.url = u.value.trim();
+      return FB.add("posts", post, null, true);
+    }).then(function () {
+      $("#pub-body").value = "";
+      state.pubImage = null; state.pubVideo = null;
+      S.set("draft", null);
+      ["#pub-img", "#pub-vid", "#pub-url"].forEach(function (s) { var el = $(s); if (el) el.value = ""; });
+      toast(t("publish_ok"));
+      loadRemote();
+    }).catch(function (e) {
+      toast(e && e.message ? e.message : t("fb_missing"));
+    }).then(function () { if (btn) btn.disabled = false; });
   }
 
   /* ================= التبويبات ================= */
@@ -994,11 +1142,13 @@
           state.bg = "phone-1"; applyBg(); closeModal("modal-panel");
         }).catch(function () { toast("تعذر رفع الصورة"); });
       }
-      if (el.id === "pub-img" && el.files && el.files[0]) {
-        var body = $("#pub-body");
-        compressImage(el.files[0], 900, 0.78).then(function (data) {
-          body.value += "\n[[img:" + data + "]]";
-        }).catch(function () {});
+      if (el.id === "pub-img") {
+        state.pubImage = (el.files && el.files[0]) || null;
+        if (state.pubImage && state.pubImage.size > 10 * 1024 * 1024) { state.pubImage = null; el.value = ""; toast(t("file_big")); }
+      }
+      if (el.id === "pub-vid") {
+        state.pubVideo = (el.files && el.files[0]) || null;
+        if (state.pubVideo && state.pubVideo.size > 10 * 1024 * 1024) { state.pubVideo = null; el.value = ""; toast(t("file_big")); }
       }
     });
     var ws = $("#sites-search");
@@ -1047,14 +1197,14 @@
   }
   function loadRemote() {
     if (!FB.isReady()) return;
+    state.counts = {};
     FB.query("posts", "status", "published").then(function (rows) {
-      state.dbPosts = rows.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
-      S.set("postsCache", state.dbPosts);
+      state.dbPosts = rows.filter(function (p) { return p && p.status === "published"; })
+        .sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
       renderFeed(); renderArchive();
     }).catch(function () {});
     FB.query("courses", "status", "published").then(function (rows) {
       state.dbCourses = rows;
-      S.set("coursesCache", rows);
       renderCourses();
     }).catch(function () {});
     FB.query("comments", "status", "approved").then(function (rows) {
@@ -1067,6 +1217,7 @@
     else setTimeout(fn, 1400);
   }
   function init() {
+    try { localStorage.removeItem("az:postsCache"); localStorage.removeItem("az:coursesCache"); } catch (e) {}
     applyTheme();
     applyBg();
     var sel = $("#pub-cat");
@@ -1095,7 +1246,8 @@
       var box = $("#publish-box");
       if (box) box.hidden = !state.owner;
     },
-    refresh: function () { renderFeed(); renderArchive(); renderCourses(); renderAds(); },
+    refresh: function () { renderFeed(); renderArchive(); renderCourses(); renderAds(); loadRemote(); },
+    loadRemote: loadRemote,
     renderFeed: renderFeed, renderCourses: renderCourses, renderArchive: renderArchive,
     applyLang: applyLang, fmtDate: fmtDate, catName: catName, revenueInfo: revenueInfo, isSalesStopped: isSalesStopped
   };
