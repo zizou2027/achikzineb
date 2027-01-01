@@ -5,8 +5,10 @@ AZ.SITE = {
   nameAr: "عاشق زينب - النبيلة والبروفسورة",
   nameLat: "Achik Zineb - Noble & Professor",
   origin: "https://achikzineb.vercel.app",
-  /* الصورة الشخصية العمودية: اتركها فارغة إلى أن توفر الصورة (مثلا "/images/portrait.jpg") */
-  portrait: "",
+  /* الصورة الشخصية العمودية الطويلة (تظهر إن وُجد ملف بهذا الاسم، ويمكن لصاحبة الموقع تغييرها من الواجهة) */
+  portrait: "/images/portrait.jpg",
+  /* صورة المرأة بالتاج في البنر العلوي (الطيف الجديد) */
+  heroWoman: "/images/hero-woman.jpg",
   ownerCountry: "المغرب",
   seriesCutoff: "2027-01-14T23:59:00+01:00"
 };
@@ -242,20 +244,48 @@ AZ.BGS = [
   { id: "phone", name: "من هاتفك", types: ["صورة من هاتفك"] }
 ];
 
+/* لغات العالم المتاحة في زر تغيير اللغة. ar/fr/en لها نصوص واجهة محلية، والباقي يُترجم آليا. */
 AZ.LANGS = [
   { id: "ar", name: "العربية", dir: "rtl", ui: true },
   { id: "fr", name: "Français", dir: "ltr", ui: true },
   { id: "en", name: "English", dir: "ltr", ui: true },
-  { id: "es", name: "Español", dir: "ltr", ui: false },
-  { id: "de", name: "Deutsch", dir: "ltr", ui: false },
-  { id: "tr", name: "Türkçe", dir: "ltr", ui: false },
-  { id: "pt", name: "Português", dir: "ltr", ui: false },
-  { id: "ru", name: "Русский", dir: "ltr", ui: false },
-  { id: "id", name: "Bahasa Indonesia", dir: "ltr", ui: false },
-  { id: "fa", name: "فارسی", dir: "rtl", ui: false },
-  { id: "ur", name: "اردو", dir: "rtl", ui: false },
-  { id: "zh", name: "中文", dir: "ltr", ui: false },
-  { id: "hi", name: "हिन्दी", dir: "ltr", ui: false }
+  { id: "es", name: "Español", dir: "ltr", auto: true },
+  { id: "de", name: "Deutsch", dir: "ltr", auto: true },
+  { id: "tr", name: "Türkçe", dir: "ltr", auto: true },
+  { id: "pt", name: "Português", dir: "ltr", auto: true },
+  { id: "ru", name: "Русский", dir: "ltr", auto: true },
+  { id: "id", name: "Bahasa Indonesia", dir: "ltr", auto: true },
+  { id: "fa", name: "فارسی", dir: "rtl", auto: true },
+  { id: "ur", name: "اردو", dir: "rtl", auto: true },
+  { id: "zh-CN", name: "中文 (简体)", dir: "ltr", auto: true },
+  { id: "hi", name: "हिन्दी", dir: "ltr", auto: true },
+  { id: "bn", name: "বাংলা", dir: "ltr", auto: true },
+  { id: "he", name: "עברית", dir: "rtl", auto: true },
+  { id: "it", name: "Italiano", dir: "ltr", auto: true },
+  { id: "nl", name: "Nederlands", dir: "ltr", auto: true },
+  { id: "pl", name: "Polski", dir: "ltr", auto: true },
+  { id: "uk", name: "Українська", dir: "ltr", auto: true },
+  { id: "ro", name: "Română", dir: "ltr", auto: true },
+  { id: "sv", name: "Svenska", dir: "ltr", auto: true },
+  { id: "no", name: "Norsk", dir: "ltr", auto: true },
+  { id: "da", name: "Dansk", dir: "ltr", auto: true },
+  { id: "fi", name: "Suomi", dir: "ltr", auto: true },
+  { id: "cs", name: "Čeština", dir: "ltr", auto: true },
+  { id: "hu", name: "Magyar", dir: "ltr", auto: true },
+  { id: "el", name: "Ελληνικά", dir: "ltr", auto: true },
+  { id: "th", name: "ไทย", dir: "ltr", auto: true },
+  { id: "vi", name: "Tiếng Việt", dir: "ltr", auto: true },
+  { id: "ko", name: "한국어", dir: "ltr", auto: true },
+  { id: "ja", name: "日本語", dir: "ltr", auto: true },
+  { id: "ms", name: "Bahasa Melayu", dir: "ltr", auto: true },
+  { id: "sw", name: "Kiswahili", dir: "ltr", auto: true },
+  { id: "ha", name: "Hausa", dir: "ltr", auto: true },
+  { id: "am", name: "አማርኛ", dir: "ltr", auto: true },
+  { id: "az", name: "Azərbaycan", dir: "ltr", auto: true },
+  { id: "sr", name: "Српски", dir: "ltr", auto: true },
+  { id: "bg", name: "Български", dir: "ltr", auto: true },
+  { id: "hr", name: "Hrvatski", dir: "ltr", auto: true },
+  { id: "sk", name: "Slovenčina", dir: "ltr", auto: true }
 ];
 
 /* شبكات الإعلان: الأسماء والألوان الأصلية، مع أماكن الأكواد */

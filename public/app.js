@@ -24,7 +24,12 @@
   };
 
   var LOCALE = { ar: "ar-MA", fr: "fr-MA", en: "en-GB" };
-  var LANGS = (AZ.LANGS || []).filter(function (l) { return l.ui; });
+  var LANGS = AZ.LANGS || [];
+  function langObj(id) {
+    for (var i = 0; i < LANGS.length; i++) if (LANGS[i].id === id) return LANGS[i];
+    return null;
+  }
+  function localeFor() { return LOCALE[state.lang] || state.lang || "ar-MA"; }
   var state = {
     lang: S.get("lang", "ar"),
     theme: S.get("theme", "sultani"),
@@ -48,7 +53,7 @@
     symQuery: "",
     symFavOnly: false
   };
-  if (!LOCALE[state.lang]) state.lang = "ar";
+  if (!langObj(state.lang)) state.lang = "ar";
 
   function deviceId() {
     var d = S.get("device", "");
@@ -60,6 +65,149 @@
     var dict = I18N[state.lang] || I18N.ar || {};
     if (Object.prototype.hasOwnProperty.call(dict, key)) return dict[key];
     return (I18N.ar && I18N.ar[key]) || key;
+  }
+
+  /* ================= الترجمة الآلية (لغات العالم) ================= */
+  /* ar: عربية أصلية. fr/en: واجهة محلية + ترجمة آلية لما تبقى بالعربية. باقي اللغات: واجهة عربية ثم ترجمة آلية.
+     الاسم الأصلي «عاشق زينب» و«Achik Zineb» محميان دائما. */
+  var TR_SEP = "\n|||\n";
+  var trCaches = {};
+  var trTimer = 0, trRunning = false, trAgain = false, trPendingToast = false;
+  function trActive() { return state.lang !== "ar"; }
+  function trCache(lang) {
+    if (!trCaches[lang]) trCaches[lang] = S.get("tr:" + lang, {}) || {};
+    return trCaches[lang];
+  }
+  function trKeep(s) {
+    return String(s).replace(/عاشق زينب/g, "AZKEEPNAME").replace(/Achik Zineb/g, "AZKEEPNAME2").replace(/travaux pratiques/gi, "AZKEEPLOGO");
+  }
+  function trRestore(s) {
+    return String(s).replace(/AZKEEPNAME2/g, "Achik Zineb").replace(/AZKEEPNAME/g, "عاشق زينب").replace(/AZKEEPLOGO/gi, "travaux pratiques");
+  }
+  function trHasAr(s) { return /[\u0600-\u06FF]/.test(s); }
+  function trSkip(el) {
+    if (!el) return true;
+    var tag = el.nodeName ? el.nodeName.toUpperCase() : "";
+    if (tag === "SCRIPT" || tag === "STYLE" || tag === "NOSCRIPT" || tag === "TEXTAREA" || tag === "SVG" || tag === "CODE" || tag === "PRE") return true;
+    if (el.closest && el.closest("[data-notranslate],.notranslate,[data-sym],svg")) return true;
+    return false;
+  }
+  function trSave(lang) {
+    var c = trCache(lang), keys = Object.keys(c);
+    if (keys.length > 1200) keys.slice(0, keys.length - 1200).forEach(function (k) { delete c[k]; });
+    S.set("tr:" + lang, c);
+  }
+  function trFetchBatch(keys, lang) {
+    var q = keys.map(trKeep).join(TR_SEP);
+    var url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + encodeURIComponent(lang) + "&dt=t&q=" + encodeURIComponent(q);
+    return fetch(url).then(function (r) { if (!r.ok) throw new Error("TR_HTTP"); return r.json(); }).then(function (d) {
+      var out = (d && d[0]) ? d[0].map(function (x) { return (x && x[0]) || ""; }).join("") : "";
+      var parts = out.split(TR_SEP);
+      if (parts.length !== keys.length) parts = out.split(/\s*\|\|\|\s*/);
+      if (parts.length !== keys.length) throw new Error("TR_SPLIT");
+      var res = {};
+      keys.forEach(function (k, i) { res[k] = trRestore(parts[i]); });
+      return res;
+    });
+  }
+  function restoreTranslated(root) {
+    var scope = root || document.body;
+    if (!scope) return;
+    var w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false), n;
+    while ((n = w.nextNode())) {
+      if (n._azLang && n._azOrig != null) { n.nodeValue = n._azOrig; n._azLang = ""; }
+    }
+    $$("[data-az-attrs]", scope).forEach(function (el) {
+      var o = el._azAttrs;
+      if (o) Object.keys(o).forEach(function (a) { el.setAttribute(a, o[a]); });
+      el._azAttrs = null;
+      el.removeAttribute("data-az-attrs");
+    });
+  }
+  function translateDom(root) {
+    if (!trActive()) return;
+    if (trRunning) { trAgain = true; return; }
+    var lang = state.lang, cache = trCache(lang), scope = root || document.body;
+    if (!scope) return;
+    var jobs = [], missing = {}, missingList = [];
+    function addJob(kind, el, attr, src) {
+      var m = String(src).match(/^(\s*)([\s\S]*?)(\s*)$/);
+      if (!m || !m[2] || !trHasAr(m[2])) return;
+      var key = m[2];
+      var job = { kind: kind, el: el, attr: attr, lead: m[1], trail: m[3], key: key, orig: src };
+      jobs.push(job);
+      if (!Object.prototype.hasOwnProperty.call(cache, key) && !missing[key]) { missing[key] = 1; missingList.push(key); }
+    }
+    var w = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT, null, false), n;
+    while ((n = w.nextNode())) {
+      if (!n.nodeValue || !trHasAr(n.nodeValue)) continue;
+      if (n._azLang === lang) continue;
+      if (trSkip(n.parentNode)) continue;
+      addJob("text", n, null, n.nodeValue);
+    }
+    $$("[placeholder],[aria-label],[alt],[title]", scope).forEach(function (el) {
+      if (trSkip(el)) return;
+      ["placeholder", "aria-label", "alt", "title"].forEach(function (a) {
+        if (!el.hasAttribute(a)) return;
+        var v = el.getAttribute(a);
+        if (!v || !trHasAr(v)) return;
+        if (el._azAttrs && el._azAttrs[a] && el._azLang === lang) return;
+        addJob("attr", el, a, v);
+      });
+    });
+    if (!jobs.length && !missingList.length) { if (trPendingToast) { trPendingToast = false; toast(t("lang_done")); } return; }
+    function applyAll() {
+      jobs.forEach(function (j) {
+        var has = Object.prototype.hasOwnProperty.call(cache, j.key);
+        var val = has ? cache[j.key] : j.key;
+        if (j.kind === "text") {
+          if (!j.el._azOrig) j.el._azOrig = j.orig;
+          j.el.nodeValue = has ? (j.lead + val + j.trail) : j.orig;
+          j.el._azLang = has ? lang : "";
+        } else {
+          if (!j.el._azAttrs) j.el._azAttrs = {};
+          if (!Object.prototype.hasOwnProperty.call(j.el._azAttrs, j.attr)) j.el._azAttrs[j.attr] = j.orig;
+          if (has) j.el.setAttribute(j.attr, val);
+          j.el._azLang = has ? lang : "";
+          j.el.setAttribute("data-az-attrs", "1");
+        }
+      });
+      scheduleTranslate(30);
+      if (trPendingToast) { trPendingToast = false; toast(t("lang_done")); }
+    }
+    if (!missingList.length) { applyAll(); return; }
+    trRunning = true;
+    var batches = [], cur = [], curLen = 0;
+    missingList.forEach(function (k) {
+      var add = k.length + TR_SEP.length;
+      if (cur.length && curLen + add > 1200) { batches.push(cur); cur = []; curLen = 0; }
+      cur.push(k); curLen += add;
+    });
+    if (cur.length) batches.push(cur);
+    var chain = Promise.resolve(), failed = false;
+    batches.forEach(function (batchKeys) {
+      chain = chain.then(function () {
+        if (failed) return null;
+        return trFetchBatch(batchKeys, lang).then(function (res) {
+          Object.keys(res).forEach(function (k) { cache[k] = res[k]; });
+        }).catch(function () { failed = true; });
+      });
+    });
+    chain.then(function () {
+      trRunning = false;
+      if (failed) {
+        if (trPendingToast) { trPendingToast = false; toast(t("lang_fail")); }
+      } else {
+        trSave(lang);
+        applyAll();
+      }
+      if (trAgain) { trAgain = false; scheduleTranslate(30); }
+    });
+  }
+  function scheduleTranslate(delay) {
+    if (!trActive()) return;
+    clearTimeout(trTimer);
+    trTimer = setTimeout(function () { translateDom(document.body); }, delay == null ? 40 : delay);
   }
 
   function toast(msg) {
@@ -302,8 +450,10 @@
 
   /* ================= اللغة والسمة والخلفية ================= */
   function applyLang() {
+    restoreTranslated();
     html.lang = state.lang;
-    html.dir = state.lang === "ar" ? "rtl" : "ltr";
+    var lo = langObj(state.lang);
+    html.dir = (lo && lo.dir) || (state.lang === "ar" ? "rtl" : "ltr");
     $$("[data-i18n]").forEach(function (el) {
       var k = el.getAttribute("data-i18n");
       var txt = t(k);
@@ -312,13 +462,9 @@
     });
     $$("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
     $$("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
-    var portrait = $("#portrait");
-    if (portrait) {
-      var portraitSrc = (AZ.SITE && AZ.SITE.portrait) ? String(AZ.SITE.portrait).trim() : "";
-      portrait.innerHTML = portraitSrc
-        ? '<img src="' + esc(portraitSrc) + '" alt="' + esc(t("portrait_alt")) + '">'
-        : '<span data-i18n="portrait_ph">' + esc(t("portrait_ph")) + "</span>";
-    }
+    $$("[data-i18n-alt]").forEach(function (el) { el.setAttribute("alt", t(el.getAttribute("data-i18n-alt"))); });
+    renderPortrait();
+    renderHeroWoman();
     var sel = $("#pub-cat");
     if (sel) {
       var cur = sel.value;
@@ -332,6 +478,7 @@
     renderAbout();
     renderHero();
     renderAds();
+    scheduleTranslate(40);
   }
   function applyTheme() {
     html.dataset.theme = state.theme;
@@ -342,12 +489,57 @@
     S.set("bg", state.bg);
     var custom = S.get("bgCustom", "");
     if (state.bg === "phone-1" && custom) {
+      document.body.style.backgroundColor = "";
       document.body.style.backgroundImage = "url(" + custom + ")";
+      document.body.style.backgroundSize = "cover";
+      document.body.style.backgroundPosition = "center";
+      document.body.style.backgroundRepeat = "no-repeat";
       html.classList.add("has-custom-bg");
     } else {
       document.body.style.backgroundImage = "";
+      document.body.style.backgroundSize = "";
+      document.body.style.backgroundPosition = "";
       html.classList.remove("has-custom-bg");
     }
+  }
+
+  /* ================= الصورة الشخصية وصورة البنر ================= */
+  function portraitSrc() {
+    var custom = S.get("portrait", "");
+    if (custom) return String(custom).trim();
+    return (AZ.SITE && AZ.SITE.portrait) ? String(AZ.SITE.portrait).trim() : "";
+  }
+  function portraitPlaceholder() {
+    return '<span data-i18n="portrait_ph">' + esc(t("portrait_ph")) + "</span>";
+  }
+  function renderPortrait() {
+    var box = $("#portrait");
+    if (!box) return;
+    var src = portraitSrc();
+    if (!src) { box.innerHTML = portraitPlaceholder(); return; }
+    var probe = new Image();
+    probe.onload = function () {
+      box.innerHTML = '<img src="' + esc(src) + '" alt="' + esc(t("portrait_alt")) + '">';
+    };
+    probe.onerror = function () { box.innerHTML = portraitPlaceholder(); };
+    probe.src = src;
+  }
+  function heroWomanSrc() {
+    var custom = S.get("portrait", "");
+    if (custom) return String(custom).trim();
+    if (AZ.SITE && AZ.SITE.heroWoman) return String(AZ.SITE.heroWoman).trim();
+    return (AZ.SITE && AZ.SITE.portrait) ? String(AZ.SITE.portrait).trim() : "";
+  }
+  function renderHeroWoman() {
+    var img = $("#hero-woman"), sil = $("#hero-sil");
+    if (!img || !sil) return;
+    var src = heroWomanSrc();
+    img.alt = t("hero_woman_alt");
+    if (!src) { img.hidden = true; img.removeAttribute("src"); sil.hidden = false; return; }
+    var probe = new Image();
+    probe.onload = function () { img.src = src; img.hidden = false; sil.hidden = true; };
+    probe.onerror = function () { img.hidden = true; img.removeAttribute("src"); sil.hidden = false; };
+    probe.src = src;
   }
 
   /* ================= البنر الجانبي ================= */
@@ -426,16 +618,21 @@
   }
 
   /* ================= لوحة السيمبول ================= */
-  var symsLoading = false;
+  var symsLoading = false, symWait = [];
   function symbolsReady() { return !!(window.AZ && (window.AZ.SYMBOLS || []).length); }
   function loadSymbols(cb) {
-    if (symbolsReady()) { hydrateSyms(); cb && cb(); return; }
+    if (symbolsReady()) { cb && cb(); return; }
+    if (cb) symWait.push(cb);
     if (symsLoading) return;
     symsLoading = true;
-    injectScript("/symbols.js", function () { hydrateSyms(); symsLoading = false; cb && cb(); });
+    injectScript("/symbols.js", function () {
+      symsLoading = false;
+      var w = symWait; symWait = [];
+      w.forEach(function (f) { f && f(); });
+    });
   }
   function hydrateSyms(root) {
-    if (!symbolsReady()) return;
+    if (!window.AZ || !window.AZ.symSvg) return;
     $$("[data-sym]", root || document).forEach(function (el) {
       if (el.getAttribute("data-sym-done")) return;
       el.innerHTML = window.AZ.symSvg(el.getAttribute("data-sym"));
@@ -443,34 +640,82 @@
     });
   }
   function symWrap(id) { return '<span class="sym-wrap" data-sym="' + esc(id) + '" aria-hidden="true"></span>'; }
+  function symCard(s, favs) {
+    var fav = favs.indexOf(s.id) !== -1;
+    var fl = fav ? t("sym_fav_remove") : t("sym_fav_add");
+    return '<div class="sym-card">' +
+      '<button type="button" class="sym-btn" data-symins="' + esc(s.id) + '" title="' + esc(s.name) + '" aria-label="' + esc(s.name) + '">' + s.svg + "</button>" +
+      '<button type="button" class="sym-fav' + (fav ? " is-on" : "") + '" data-symfav="' + esc(s.id) + '" aria-label="' + esc(fl) + '" title="' + esc(fl) + '">' + (fav ? "★" : "☆") + "</button>" +
+      '<span class="sym-name">' + esc(s.name) + "</span></div>";
+  }
   function renderSymbolsPanel() {
     var grid = $("#sym-grid");
     var groupsBox = $("#sym-groups");
-    if (!symbolsReady()) { grid.innerHTML = ""; return; }
+    if (!grid || !groupsBox) return;
+    var none = $("#sym-none");
+    if (!symbolsReady()) {
+      grid.innerHTML = '<p class="hint">' + esc(t("sym_loading")) + "</p>";
+      if (none) none.hidden = true;
+      return;
+    }
     var all = window.AZ.SYMBOLS || [];
-    var favs = S.get("symFav", []);
+    var favs = S.get("symFav", []) || [];
+    var recent = S.get("symRecent", []) || [];
     if (groupsBox.getAttribute("data-lang") !== state.lang || !groupsBox.childNodes.length) {
-      var g = [{ id: "all", name: t("sym_all") }, { id: "__fav", name: t("sym_fav") }].concat(window.AZ.SYM_GROUPS || []);
+      var g = [
+        { id: "all", name: t("sym_all") },
+        { id: "__basic", name: t("sym_basic") },
+        { id: "__fav", name: t("sym_fav") },
+        { id: "__recent", name: t("sym_recent") }
+      ].concat((window.AZ.SYM_GROUPS || []).map(function (x) { return { id: x.id, name: x.name }; }));
       groupsBox.innerHTML = g.map(function (x) {
         return '<button type="button" class="chip" data-symgroup="' + esc(x.id) + '">' + esc(x.name) + "</button>";
       }).join("");
       groupsBox.setAttribute("data-lang", state.lang);
     }
     $$("[data-symgroup]", groupsBox).forEach(function (b) { b.classList.toggle("is-on", b.getAttribute("data-symgroup") === state.symGroup); });
+    var byId = {};
+    all.forEach(function (s) { byId[s.id] = s; });
+    var basicIds = window.AZ.SYM_BASIC || ["rainbow-0", "qe", "lantern-1", "turntable-1", "success"];
+    var basicList = basicIds.map(function (id) { return byId[id]; }).filter(Boolean);
     var q = state.symQuery.trim().toLowerCase();
-    var list = all.filter(function (s) {
-      if (state.symGroup === "__fav") { if (favs.indexOf(s.id) === -1) return false; }
-      else if (state.symGroup !== "all" && s.group !== state.symGroup) return false;
-      if (q && s.name.toLowerCase().indexOf(q) === -1 && s.id.toLowerCase().indexOf(q) === -1) return false;
-      return true;
-    });
-    $("#sym-none").hidden = list.length > 0;
-    chunkGrid(grid, list, 48, function (s) {
-      return '<button type="button" class="sym-btn" data-symins="' + esc(s.id) + '" title="' + esc(s.name) + '">' + s.svg + "</button>";
-    });
+    function matches(s) { return !q || s.name.toLowerCase().indexOf(q) !== -1 || s.id.toLowerCase().indexOf(q) !== -1; }
+    function setNone(msg) { if (none) { none.textContent = msg || t("sym_none"); none.hidden = !msg; } }
+    function cardHtml(s) { return symCard(s, favs); }
+    var list;
+    if (q) {
+      list = all.filter(matches);
+      setNone(list.length ? "" : t("sym_none"));
+      chunkGrid(grid, list, 24, cardHtml);
+    } else if (state.symGroup === "__fav") {
+      list = all.filter(function (s) { return favs.indexOf(s.id) !== -1; });
+      setNone(list.length ? "" : t("sym_empty_fav"));
+      chunkGrid(grid, list, 24, cardHtml);
+    } else if (state.symGroup === "__recent") {
+      list = recent.map(function (id) { return byId[id]; }).filter(Boolean);
+      setNone(list.length ? "" : t("sym_empty_recent"));
+      chunkGrid(grid, list, 24, cardHtml);
+    } else if (state.symGroup === "__basic") {
+      setNone(basicList.length ? "" : t("sym_none"));
+      chunkGrid(grid, basicList, 24, cardHtml);
+    } else if (state.symGroup !== "all") {
+      list = all.filter(function (s) { return s.group === state.symGroup; });
+      setNone(list.length ? "" : t("sym_none"));
+      chunkGrid(grid, list, 24, cardHtml);
+    } else {
+      setNone("");
+      var sections = [{ id: "__basic", name: t("sym_basic"), list: basicList }];
+      (window.AZ.SYM_GROUPS || []).forEach(function (gr) {
+        sections.push({ id: gr.id, name: gr.name, list: all.filter(function (s) { return s.group === gr.id; }) });
+      });
+      renderGrouped(grid, sections, cardHtml);
+    }
+    scheduleTranslate(40);
   }
   function chunkGrid(grid, list, size, htmlOf) {
+    if (grid._io) { grid._io.disconnect(); grid._io = null; }
     grid.innerHTML = "";
+    if (!list.length) return;
     var i = 0, sentinel = document.createElement("div"), io = null;
     sentinel.style.cssText = "grid-column:1/-1;height:1px;width:100%";
     function more() {
@@ -488,26 +733,73 @@
       if ("IntersectionObserver" in window) {
         if (!io) io = new IntersectionObserver(function (ents) {
           if (ents[0] && ents[0].isIntersecting) { io.unobserve(sentinel); more(); }
-        }, { root: null, rootMargin: "200px" });
+        }, { root: grid.closest(".sheet") || null, rootMargin: "220px" });
         io.observe(sentinel);
       } else { more(); }
     }
     more();
   }
+  function renderGrouped(grid, sections, htmlOf) {
+    if (grid._io) { grid._io.disconnect(); grid._io = null; }
+    grid.innerHTML = "";
+    if (!sections.length) return;
+    var i = 0, sentinel = document.createElement("div");
+    sentinel.style.cssText = "grid-column:1/-1;height:1px;width:100%";
+    function more() {
+      if (sentinel.parentNode) sentinel.parentNode.removeChild(sentinel);
+      if (i >= sections.length) return;
+      var sec = sections[i++];
+      var el = document.createElement("section");
+      el.className = "sym-section";
+      el.innerHTML = '<h3 class="sym-group-title">' + esc(sec.name) + '</h3><div class="sym-grid-inner">' + sec.list.map(htmlOf).join("") + "</div>";
+      grid.appendChild(el);
+      if (i >= sections.length) return;
+      grid.appendChild(sentinel);
+      if ("IntersectionObserver" in window) {
+        if (!grid._io) grid._io = new IntersectionObserver(function (ents) {
+          if (ents[0] && ents[0].isIntersecting) { grid._io.unobserve(sentinel); more(); }
+        }, { root: grid.closest(".sheet") || null, rootMargin: "260px" });
+        grid._io.observe(sentinel);
+      } else { more(); }
+    }
+    more();
+  }
   function openSymbols() {
+    var wasOpen = !$("#modal-symbols").hidden;
     openModal("modal-symbols");
-    loadSymbols(function () { renderSymbolsPanel(); });
+    if (!wasOpen) {
+      state.symGroup = "all";
+      state.symQuery = "";
+      var ss = $("#sym-search");
+      if (ss) ss.value = "";
+    }
+    var grid = $("#sym-grid");
+    if (grid && !symbolsReady()) grid.innerHTML = '<p class="hint">' + esc(t("sym_loading")) + "</p>";
+    loadSymbols(function () { renderSymbolsPanel(); scheduleTranslate(40); });
   }
   function insertSymbol(id) {
     var field = state.lastField;
     if (!field || !document.body.contains(field)) { toast(t("sym_need")); return; }
+    var rec = S.get("symRecent", []) || [];
+    rec = [id].concat(rec.filter(function (x) { return x !== id; })).slice(0, 30);
+    S.set("symRecent", rec);
     var tok = "[[sym:" + id + "]]";
-    var start = field.selectionStart == null ? field.value.length : field.selectionStart;
-    var end = field.selectionEnd == null ? start : field.selectionEnd;
+    var start = field.selectionStart;
+    if (start == null) start = state.lastSel ? state.lastSel.start : field.value.length;
+    var end = field.selectionEnd;
+    if (end == null) end = state.lastSel ? state.lastSel.end : start;
+    if (start > field.value.length) start = field.value.length;
+    if (end > field.value.length) end = field.value.length;
     field.value = field.value.slice(0, start) + tok + field.value.slice(end);
     field.selectionStart = field.selectionEnd = start + tok.length;
+    state.lastSel = { start: start + tok.length, end: start + tok.length };
     field.focus();
     if (field.id === "pub-body") saveDraft();
+  }
+  function rememberField(field) {
+    if (!field) return;
+    state.lastField = field;
+    state.lastSel = { start: field.selectionStart == null ? field.value.length : field.selectionStart, end: field.selectionEnd == null ? field.value.length : field.selectionEnd };
   }
 
   /* ================= منشورات ================= */
@@ -547,7 +839,7 @@
   }
   function catName(id) { return t("cat_" + id) !== "cat_" + id ? t("cat_" + id) : id; }
   function fmtDate(ts) {
-    try { return new Intl.DateTimeFormat(LOCALE[state.lang] || "ar-MA", { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ts)); }
+    try { return new Intl.DateTimeFormat(localeFor(), { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }).format(new Date(ts)); }
     catch (e) { return new Date(ts).toLocaleString(); }
   }
   function bodyHtml(text) {
@@ -814,7 +1106,7 @@
     }).join("");
   }
   function monthLabel(ts) {
-    try { return new Intl.DateTimeFormat(LOCALE[state.lang] || "ar-MA", { month: "long", year: "numeric" }).format(new Date(ts)); }
+    try { return new Intl.DateTimeFormat(localeFor(), { month: "long", year: "numeric" }).format(new Date(ts)); }
     catch (e) { return String(new Date(ts).getFullYear()); }
   }
   function renderCourses() {
@@ -847,7 +1139,7 @@
 
   /* ================= البنر ================= */
   function updateClock() {
-    var now = new Date(), loc = LOCALE[state.lang] || "ar-MA";
+    var now = new Date(), loc = localeFor();
     try {
       $("#hero-date").textContent = new Intl.DateTimeFormat(loc, { weekday: "long", day: "numeric", month: "long", year: "numeric" }).format(now);
       $("#hero-time").textContent = new Intl.DateTimeFormat(loc, { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false }).format(now);
@@ -995,29 +1287,51 @@
     }).join("") + "</div>";
     openPanel("btn_color", htmlOut);
   }
+  function bgThumb(id) {
+    return '<span class="bg-thumb" data-bgthumb="' + esc(id) + '" aria-hidden="true"></span>';
+  }
   function openBgPanel() {
-    var out = '<div class="bg-group"><button type="button" class="theme-item' + (state.bg === "none" ? " is-on" : "") + '" data-setbg="none"><span class="swatch" style="background:var(--paper)"></span><span>' + esc(t("bg_none")) + "</span></button></div>";
+    var out = '<p class="hint">' + esc(t("bg_pick")) + "</p>";
+    out += '<div class="bg-sec bg-reset-sec"><button type="button" class="bg-item bg-reset-item' + (state.bg === "none" ? " is-on" : "") + '" data-setbg="none"><span class="bg-thumb bg-thumb-orig" aria-hidden="true"></span><span>' + esc(t("bg_reset")) + "</span></button></div>";
     (AZ.BGS || []).forEach(function (g) {
-      out += '<div class="bg-group"><h3>' + esc(g.name) + '</h3><div class="chips">' + (g.types || []).map(function (ty, i) {
-        var id = g.id + "-" + (i + 1);
-        if (g.id === "phone") {
-          return '<label class="chip' + (state.bg === id ? " is-on" : "") + '" style="cursor:pointer">' + esc(ty) +
-            '<input type="file" accept="image/*" id="bg-upload" hidden></label>';
+      out += '<section class="bg-sec"><h3>' + esc(g.name) + "</h3>";
+      if (g.id === "phone") {
+        var custom = S.get("bgCustom", "");
+        var thumbStyle = (state.bg === "phone-1" && custom) ? ' style="background-image:url(' + custom.replace(/"/g, "%22") + ')"' : "";
+        if (state.owner) {
+          out += '<div class="bg-grid"><label class="bg-item bg-upload-item' + (state.bg === "phone-1" ? " is-on" : "") + '"><span class="bg-thumb bg-thumb-phone"' + thumbStyle + '></span><span>' + esc(g.types[0] || "") + '</span><input type="file" accept="image/*" id="bg-upload" hidden></label></div>';
+        } else {
+          out += '<div class="bg-grid"><div class="bg-item is-locked"><span class="bg-thumb bg-thumb-phone"' + thumbStyle + '></span><span>' + esc(g.types[0] || "") + '</span><small>' + esc(t("bg_owner_only")) + "</small></div></div>";
         }
-        return '<button type="button" class="chip' + (state.bg === id ? " is-on" : "") + '" data-setbg="' + esc(id) + '">' + esc(ty) + "</button>";
-      }).join("") + "</div></div>";
+        out += '<p class="hint">' + esc(t("bg_phone_hint")) + "</p>";
+      } else {
+        out += '<div class="bg-grid">' + (g.types || []).map(function (ty, i) {
+          var id = g.id + "-" + (i + 1);
+          return '<button type="button" class="bg-item' + (state.bg === id ? " is-on" : "") + '" data-setbg="' + esc(id) + '">' + bgThumb(id) + "<span>" + esc(ty) + "</span></button>";
+        }).join("") + "</div>";
+      }
+      out += "</section>";
     });
     openPanel("btn_bg", out);
+    scheduleTranslate(40);
   }
   function openLangPanel() {
     var out = '<div class="lang-list">' + (AZ.LANGS || []).map(function (l) {
-      if (l.ui) {
-        return '<button type="button" class="lang-item' + (state.lang === l.id ? " is-on" : "") + '" data-setlang="' + esc(l.id) + '" lang="' + esc(l.id) + '">' +
-          "<span>" + esc(l.name) + '</span><small lang="en" dir="ltr">' + esc(l.id) + '</small></button>';
-      }
-      return '<button type="button" class="lang-item" disabled title="' + esc(t("lang_auto_soon")) + '" lang="' + esc(l.id) + '"><span>' + esc(l.name) + "</span><small>" + esc(t("lang_auto_soon")) + "</small></button>";
+      var tag = l.ui ? "" : '<small>' + esc(t("lang_auto")) + "</small>";
+      return '<button type="button" class="lang-item' + (state.lang === l.id ? " is-on" : "") + '" data-setlang="' + esc(l.id) + '" lang="' + esc(l.id) + '" dir="' + esc(l.dir) + '">' +
+        "<span>" + esc(l.name) + "</span>" + tag + "</button>";
     }).join("") + '</div><p class="hint">' + esc(t("lang_note")) + "</p>";
     openPanel("btn_lang", out);
+    scheduleTranslate(40);
+  }
+  function setLang(id) {
+    if (!langObj(id)) return;
+    state.lang = id;
+    S.set("lang", id);
+    closeModal("modal-panel");
+    applyLang();
+    if (trActive()) { trPendingToast = true; toast(t("lang_translating")); scheduleTranslate(0); }
+    if (symbolsReady()) renderSymbolsPanel();
   }
   function compressImage(file, maxW, quality) {
     return new Promise(function (resolve, reject) {
@@ -1114,7 +1428,7 @@
   /* ================= الأحداث ================= */
   function bind() {
     document.addEventListener("click", function (e) {
-      var el = e.target.closest ? e.target.closest("[data-action],[data-tab],[data-close],[data-settheme],[data-setbg],[data-setlang],[data-act],[data-symins],[data-symgroup],[data-arccat],[data-goto],[data-opensym],[data-nolink]") : null;
+      var el = e.target.closest ? e.target.closest("[data-action],[data-tab],[data-close],[data-settheme],[data-setbg],[data-setlang],[data-act],[data-symins],[data-symfav],[data-symgroup],[data-arccat],[data-goto],[data-opensym],[data-nolink]") : null;
       if (!el) return;
       if (el.hasAttribute("data-action")) {
         var a = el.getAttribute("data-action");
@@ -1129,16 +1443,27 @@
         state.theme = el.getAttribute("data-settheme"); applyTheme(); closeModal("modal-panel"); html.dataset.theme = state.theme; return;
       }
       if (el.hasAttribute("data-setbg")) { setBg(el.getAttribute("data-setbg")); return; }
-      if (el.hasAttribute("data-setlang")) {
-        state.lang = el.getAttribute("data-setlang"); S.set("lang", state.lang); closeModal("modal-panel"); applyLang(); renderSymbolsPanel(); return;
-      }
+      if (el.hasAttribute("data-setlang")) { setLang(el.getAttribute("data-setlang")); return; }
       if (el.hasAttribute("data-act")) { handleAct(el); return; }
       if (el.hasAttribute("data-symins")) { insertSymbol(el.getAttribute("data-symins")); return; }
+      if (el.hasAttribute("data-symfav")) {
+        var fid = el.getAttribute("data-symfav");
+        var favs = S.get("symFav", []) || [];
+        var ix = favs.indexOf(fid);
+        if (ix === -1) favs.push(fid); else favs.splice(ix, 1);
+        S.set("symFav", favs);
+        renderSymbolsPanel();
+        return;
+      }
       if (el.hasAttribute("data-symgroup")) { state.symGroup = el.getAttribute("data-symgroup"); renderSymbolsPanel(); return; }
       if (el.hasAttribute("data-arccat")) { state.arcCat = el.getAttribute("data-arccat"); renderArchive(); return; }
       if (el.hasAttribute("data-opensym")) {
+        var target = el.getAttribute("data-symtarget");
+        var field = target ? $(target) : null;
         var form = el.closest(".comment-form");
-        if (form) state.lastField = $("textarea", form);
+        if (!field && form) field = $("textarea", form);
+        if (!field && state.lastField && document.body.contains(state.lastField)) field = state.lastField;
+        rememberField(field);
         openSymbols(); return;
       }
       if (el.hasAttribute("data-goto")) { e.preventDefault(); gotoPost(el.getAttribute("data-goto")); return; }
@@ -1152,8 +1477,8 @@
     });
     document.addEventListener("focusin", function (e) {
       var el = e.target;
-      if (el && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && el.type === "text"))) {
-        if (el.closest(".publish, .comment-form")) state.lastField = el;
+      if (el && el.id !== "sym-search" && (el.tagName === "TEXTAREA" || (el.tagName === "INPUT" && /^(text|search)$/.test(el.type)))) {
+        if (el.closest(".publish, .comment-form") || el.id === "arc-search" || el.id === "sites-search") rememberField(el);
       }
     });
     document.addEventListener("submit", function (e) {
@@ -1162,10 +1487,18 @@
     document.addEventListener("change", function (e) {
       var el = e.target;
       if (el.id === "bg-upload" && el.files && el.files[0]) {
+        if (!state.owner) { toast(t("bg_owner_only")); return; }
         compressImage(el.files[0], 1400, 0.7).then(function (data) {
-          if (!S.set("bgCustom", data)) { toast("الذاكرة المحلية ممتلئة"); return; }
-          state.bg = "phone-1"; applyBg(); closeModal("modal-panel");
-        }).catch(function () { toast("تعذر رفع الصورة"); });
+          if (!S.set("bgCustom", data)) { toast(t("bg_storage_full")); return; }
+          state.bg = "phone-1"; applyBg(); closeModal("modal-panel"); toast(t("bg_phone_saved"));
+        }).catch(function () { toast(t("bg_phone_bad")); });
+      }
+      if (el.id === "portrait-file" && el.files && el.files[0]) {
+        if (!state.owner) { toast(t("portrait_owner")); return; }
+        compressImage(el.files[0], 1200, 0.82).then(function (data) {
+          if (!S.set("portrait", data)) { toast(t("bg_storage_full")); return; }
+          renderPortrait(); renderHeroWoman(); toast(t("portrait_saved"));
+        }).catch(function () { toast(t("portrait_bad")); });
       }
       if (el.id === "pub-img") {
         state.pubImage = (el.files && el.files[0]) || null;
@@ -1189,7 +1522,13 @@
     var pubDraft = $("#pub-draft");
     if (pubDraft) pubDraft.addEventListener("click", function () { saveDraft(); toast(t("draft_saved")); });
     var pubSym = $("#pub-sym");
-    if (pubSym) pubSym.addEventListener("click", function () { state.lastField = $("#pub-body"); openSymbols(); });
+    if (pubSym) pubSym.addEventListener("click", function () { rememberField($("#pub-body")); openSymbols(); });
+    var pEdit = $("#portrait-edit");
+    if (pEdit) pEdit.addEventListener("click", function () {
+      if (!state.owner) { toast(t("portrait_owner")); return; }
+      var f = $("#portrait-file");
+      if (f) f.click();
+    });
     var cookieOk = $("#cookie-ok");
     if (cookieOk) cookieOk.addEventListener("click", function () { state.consent = "yes"; S.set("consent", "yes"); renderAds(); });
     var cookieNo = $("#cookie-no");
@@ -1226,15 +1565,15 @@
     FB.query("posts", "status", "published").then(function (rows) {
       state.dbPosts = rows.filter(function (p) { return p && p.status === "published"; })
         .sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
-      renderFeed(); renderArchive();
+      renderFeed(); renderArchive(); scheduleTranslate(40);
     }).catch(function () {});
     FB.query("courses", "status", "published").then(function (rows) {
       state.dbCourses = rows;
-      renderCourses();
+      renderCourses(); scheduleTranslate(40);
     }).catch(function () {});
     FB.query("comments", "status", "approved").then(function (rows) {
       state.approved = rows;
-      renderFeed();
+      renderFeed(); scheduleTranslate(40);
     }).catch(function () {});
   }
   function idle(fn) {
@@ -1257,7 +1596,7 @@
     if (!navigator.onLine) $("#offline-bar").hidden = false;
     loadRemote();
     flushQueue();
-    idle(function () { loadSymbols(); loadSites(); initWeather(); });
+    idle(function () { loadSites(); initWeather(); });
     if ("serviceWorker" in navigator && (location.protocol === "https:" || location.hostname === "localhost" || location.hostname === "127.0.0.1")) {
       navigator.serviceWorker.register("/sw.js").catch(function () {});
     }
