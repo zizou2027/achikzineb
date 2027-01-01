@@ -312,6 +312,12 @@
     });
     $$("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
     $$("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    var sel = $("#pub-cat");
+    if (sel) {
+      var cur = sel.value;
+      sel.innerHTML = (AZ.CATS || []).map(function (c) { return '<option value="' + esc(c.id) + '">' + esc(catName(c.id)) + "</option>"; }).join("");
+      if (cur) sel.value = cur;
+    }
     renderNetBanners();
     renderFeed();
     renderArchive();
@@ -364,7 +370,11 @@
   function loadSites() {
     if (sitesLoaded) return;
     sitesLoaded = true;
-    injectScript("/sites.js", function () { sitesList = (window.AZ && window.AZ.SITES) || []; renderSites(sitesList); });
+    injectScript("/sites.js", function () {
+      sitesList = (window.AZ && window.AZ.SITES) || [];
+      var ws = $("#sites-search");
+      filterSites(ws ? ws.value : "");
+    });
   }
   function renderSites(list) {
     var grid = $("#sites-grid");
@@ -432,11 +442,12 @@
     if (!symbolsReady()) { grid.innerHTML = ""; return; }
     var all = window.AZ.SYMBOLS || [];
     var favs = S.get("symFav", []);
-    if (!groupsBox.childNodes.length) {
+    if (groupsBox.getAttribute("data-lang") !== state.lang || !groupsBox.childNodes.length) {
       var g = [{ id: "all", name: t("sym_all") }, { id: "__fav", name: t("sym_fav") }].concat(window.AZ.SYM_GROUPS || []);
       groupsBox.innerHTML = g.map(function (x) {
         return '<button type="button" class="chip" data-symgroup="' + esc(x.id) + '">' + esc(x.name) + "</button>";
       }).join("");
+      groupsBox.setAttribute("data-lang", state.lang);
     }
     $$("[data-symgroup]", groupsBox).forEach(function (b) { b.classList.toggle("is-on", b.getAttribute("data-symgroup") === state.symGroup); });
     var q = state.symQuery.trim().toLowerCase();
@@ -764,7 +775,7 @@
   /* ================= الأرشيف والكورسات وحول ================= */
   function renderArchive() {
     var cats = $("#arc-cats");
-    if (cats && !cats.childNodes.length) {
+    if (cats) {
       cats.innerHTML = '<button type="button" class="chip" data-arccat="all">' + esc(t("arc_all")) + "</button>" +
         (AZ.CATS || []).map(function (c) { return '<button type="button" class="chip" data-arccat="' + esc(c.id) + '">' + esc(catName(c.id)) + "</button>"; }).join("");
     }
@@ -970,12 +981,12 @@
     var htmlOut = '<div class="theme-list">' + (AZ.THEMES || []).map(function (th) {
       return '<button type="button" class="theme-item' + (state.theme === th.id ? " is-on" : "") + '" data-settheme="' + esc(th.id) + '">' +
         '<span class="swatch" style="background:' + (THEME_SWATCH[th.id] || "#0e2f55") + '"></span>' +
-        "<span>" + esc(th.name) + ' <small lang="en" dir="ltr">' + esc(th.nameLat || "") + "</small></span></button>";
+        "<span>" + esc(state.lang === "ar" ? th.name : (th.nameLat || th.name)) + ' <small lang="en" dir="ltr">' + esc(th.nameLat || "") + "</small></span></button>";
     }).join("") + "</div>";
     openPanel("btn_color", htmlOut);
   }
   function openBgPanel() {
-    var out = '<div class="bg-group"><button type="button" class="theme-item' + (state.bg === "none" ? " is-on" : "") + '" data-setbg="none"><span class="swatch" style="background:var(--paper)"></span><span>بدون خلفية</span></button></div>';
+    var out = '<div class="bg-group"><button type="button" class="theme-item' + (state.bg === "none" ? " is-on" : "") + '" data-setbg="none"><span class="swatch" style="background:var(--paper)"></span><span>' + esc(t("bg_none")) + "</span></button></div>";
     (AZ.BGS || []).forEach(function (g) {
       out += '<div class="bg-group"><h3>' + esc(g.name) + '</h3><div class="chips">' + (g.types || []).map(function (ty, i) {
         var id = g.id + "-" + (i + 1);
@@ -994,8 +1005,8 @@
         return '<button type="button" class="lang-item' + (state.lang === l.id ? " is-on" : "") + '" data-setlang="' + esc(l.id) + '" lang="' + esc(l.id) + '">' +
           "<span>" + esc(l.name) + '</span><small lang="en" dir="ltr">' + esc(l.id) + '</small></button>';
       }
-      return '<button type="button" class="lang-item" disabled title="يحتاج مزود ترجمة آلية" lang="' + esc(l.id) + '"><span>' + esc(l.name) + '</span><small>ترجمة آلية · لم يُضبط بعد</small></button>';
-    }).join("") + "</div><p class=\"hint\">الاسم الأصلي «عاشق زينب / Achik Zineb» يبقى دائما كما هو. اللغات غير العربية والفرنسية والإنجليزية تحتاج مزود ترجمة آلية يُضبط لاحقا.</p>";
+      return '<button type="button" class="lang-item" disabled title="' + esc(t("lang_auto_soon")) + '" lang="' + esc(l.id) + '"><span>' + esc(l.name) + "</span><small>" + esc(t("lang_auto_soon")) + "</small></button>";
+    }).join("") + '</div><p class="hint">' + esc(t("lang_note")) + "</p>";
     openPanel("btn_lang", out);
   }
   function compressImage(file, maxW, quality) {
@@ -1022,7 +1033,7 @@
     state.bg = id;
     applyBg();
     closeModal("modal-panel");
-    toast(t("btn_bg"));
+    toast(t("bg_saved"));
   }
 
   /* ================= مربع النشر ================= */
