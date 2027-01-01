@@ -6,5 +6,11 @@ window.AZ_FIREBASE = {
   "storageBucket": "",
   "messagingSenderId": "",
   "appId": "",
-  "ownerEmail": ""
+  "ownerEmail": "",
+  "ads": {
+    "monetag": "",
+    "adsterra": "",
+    "propellerads": "",
+    "hilltopads": ""
+  }
 };

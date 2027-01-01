@@ -1,5 +1,6 @@
 // Generates public/firebase-config.js from Vercel Environment Variables.
 // Firebase web config is public; security lives in firestore.rules and storage.rules.
+// Ad network codes are read from env and shipped only as empty values until provided.
 import { writeFile } from "node:fs/promises";
 
 const env = process.env;
@@ -18,9 +19,16 @@ const cfg = {
   ownerEmail: pick("FIREBASE_OWNER_EMAIL", "NEXT_PUBLIC_FIREBASE_OWNER_EMAIL")
 };
 
+const ads = {
+  monetag: pick("ADS_MONETAG"),
+  adsterra: pick("ADS_ADSTERRA"),
+  propellerads: pick("ADS_PROPELLERADS"),
+  hilltopads: pick("ADS_HILLTOPADS")
+};
+
 const body =
   "/* ملف مولّد آليا من متغيرات بيئة Vercel. لا تحفظ فيه أي مفتاح سري. */\n" +
-  "window.AZ_FIREBASE = " + JSON.stringify(cfg, null, 2) + ";\n";
+  "window.AZ_FIREBASE = " + JSON.stringify(Object.assign({}, cfg, { ads: ads }), null, 2) + ";\n";
 await writeFile("public/firebase-config.js", body, "utf8");
 
 const missing = Object.entries(cfg).filter(([, v]) => !v).map(([k]) => k);
@@ -28,4 +36,8 @@ if (missing.length) {
   console.log("Firebase config not set yet (placeholders will be used): " + missing.join(", "));
 } else {
   console.log("Firebase config generated for project: " + cfg.projectId);
+}
+const missingAds = Object.entries(ads).filter(([, v]) => !v).map(([k]) => k);
+if (missingAds.length) {
+  console.log("Ad codes not set yet (empty slots will be shown): " + missingAds.join(", "));
 }

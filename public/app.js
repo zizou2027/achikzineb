@@ -312,6 +312,13 @@
     });
     $$("[data-i18n-ph]").forEach(function (el) { el.setAttribute("placeholder", t(el.getAttribute("data-i18n-ph"))); });
     $$("[data-i18n-aria]").forEach(function (el) { el.setAttribute("aria-label", t(el.getAttribute("data-i18n-aria"))); });
+    var portrait = $("#portrait");
+    if (portrait) {
+      var portraitSrc = (AZ.SITE && AZ.SITE.portrait) ? String(AZ.SITE.portrait).trim() : "";
+      portrait.innerHTML = portraitSrc
+        ? '<img src="' + esc(portraitSrc) + '" alt="' + esc(t("portrait_alt")) + '">'
+        : '<span data-i18n="portrait_ph">' + esc(t("portrait_ph")) + "</span>";
+    }
     var sel = $("#pub-cat");
     if (sel) {
       var cur = sel.value;
@@ -643,7 +650,10 @@
     var s = AZ.SERIES || { items: [] };
     return '<section class="series"><h3>' + esc(s.title || "") + '</h3><p class="series-note">' + esc(t("series_note")) + " " + esc(t("series_cutoff")) + "</p>" +
       '<div class="series-list">' + (s.items || []).map(function (it) {
-        return '<div class="series-item" id="' + esc(it.id) + '"><div class="series-video">' + esc(t("series_missing")) + "</div>" +
+        var media = (it.video && String(it.video).trim())
+          ? '<video controls preload="none" src="' + esc(String(it.video).trim()) + '"></video>'
+          : esc(t("series_missing"));
+        return '<div class="series-item" id="' + esc(it.id) + '"><div class="series-video">' + media + "</div>" +
           "<h4>" + esc(it.ord) + " — " + esc(it.title) + "</h4>" +
           '<p><strong>' + esc(t("series_look")) + ":</strong> " + esc(it.desc) + "</p></div>";
       }).join("") + "</div></section>";

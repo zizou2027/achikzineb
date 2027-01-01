@@ -63,6 +63,7 @@ p { margin: 0 0 8px; }
 .rail-banner { text-align: center; }
 .rail-latin { font-family: var(--font-lat); font-style: italic; font-weight: 700; font-size: 26px; color: var(--gold); letter-spacing: .5px; margin: 0 0 10px; }
 .portrait { aspect-ratio: 9 / 15; min-height: 240px; max-height: 430px; border-radius: 6px; background: repeating-linear-gradient(135deg, var(--soft) 0 12px, var(--paper) 12px 24px); display: flex; align-items: center; justify-content: center; padding: 14px; color: var(--muted); font-size: 13px; text-align: center; overflow: hidden; }
+.portrait img { width: 100%; height: 100%; object-fit: cover; }
 .rail-ar { font-size: 19px; font-weight: 700; color: var(--ink); margin: 10px 0 0; }
 .tp-logo { display: flex; justify-content: center; }
 .tp-logo svg { max-width: 100%; height: auto; }
@@ -149,6 +150,7 @@ html[data-theme="layli"] .view-title { color: var(--gold-2); }
 .series-item { border: 1px solid var(--line); border-radius: 6px; padding: 10px; background: var(--soft); }
 .series-item h4 { margin: 0 0 6px; font-size: 15px; }
 .series-video { position: relative; aspect-ratio: 16 / 9; border: 1px dashed var(--line); border-radius: 6px; display: flex; align-items: center; justify-content: center; text-align: center; padding: 10px; font-size: 13px; color: var(--muted); background: var(--paper); margin-bottom: 8px; }
+.series-video video { width: 100%; height: 100%; object-fit: cover; border-radius: 6px; }
 .series-item p { font-size: 13.5px; margin: 0; }
 
 .post-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 12px; padding-top: 10px; border-top: 1px solid var(--line); }

@@ -7,7 +7,7 @@ const dir = "public";
 const errors = [];
 const required = [
   "index.html", "legal.html", "privacy.html", "terms.html",
-  "styles.css", "data.js", "sites.js", "symbols.js", "i18n.js", "firebase-config.js", "config.js",
+  "styles.css", "data.js", "sites.js", "symbols.js", "i18n.js", "firebase-config.js", "config.js", "legal-config.js",
   "app.js", "admin.js", "sw.js", "icon.svg", "manifest.webmanifest", "robots.txt", "sitemap.xml"
 ];
 const read = (f) => readFile(join(dir, f), "utf8");
