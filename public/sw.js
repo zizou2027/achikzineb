@@ -1,5 +1,5 @@
 /* عامل الخدمة: يفتح الموقع دون إنترنت بعد أول زيارة، ولا يخزن إلا أصول الموقع نفسه */
-var CACHE = "az-v7";
+var CACHE = "az-v8";
 var CORE = ["/", "/index.html", "/styles.css", "/data.js", "/i18n.js", "/firebase-config.js", "/config.js", "/app.js", "/legal.html", "/icon.svg", "/manifest.webmanifest"];
 
 self.addEventListener("install", function (e) {
