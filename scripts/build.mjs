@@ -16,7 +16,7 @@ const bytes = async (f) => (await stat(join(dir, f))).size;
 for (const f of required) {
   try { await stat(join(dir, f)); } catch { errors.push(`Missing file: ${f}`); }
 }
-for (const f of ["firestore.rules", "storage.rules", "firebase.json", "firestore.indexes.json"]) {
+for (const f of ["firestore.rules", "storage.rules", "firebase.json", "firestore.indexes.json", "api/translate.js", "api/weather.js"]) {
   try { await stat(f); } catch { errors.push(`Missing file: ${f}`); }
 }
 

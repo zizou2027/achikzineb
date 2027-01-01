@@ -97,9 +97,9 @@
     if (keys.length > 1200) keys.slice(0, keys.length - 1200).forEach(function (k) { delete c[k]; });
     S.set("tr:" + lang, c);
   }
-  function trFetchBatch(keys, lang) {
+  function trFetchGoogle(keys, lang) {
     var q = keys.map(trKeep).join(TR_SEP);
-    var url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + encodeURIComponent(lang) + "&dt=t&q=" + encodeURIComponent(q);
+    var url = "https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl=" + encodeURIComponent(lang) + "&dt=t&q=" + encodeURIComponent(q);
     return fetch(url).then(function (r) { if (!r.ok) throw new Error("TR_HTTP"); return r.json(); }).then(function (d) {
       var out = (d && d[0]) ? d[0].map(function (x) { return (x && x[0]) || ""; }).join("") : "";
       var parts = out.split(TR_SEP);
@@ -109,6 +109,21 @@
       keys.forEach(function (k, i) { res[k] = trRestore(parts[i]); });
       return res;
     });
+  }
+  function trFetchBatch(keys, lang) {
+    return fetch("/api/translate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lang: lang, texts: keys.map(trKeep) })
+    }).then(function (r) {
+      if (!r.ok) throw new Error("TR_API");
+      return r.json();
+    }).then(function (d) {
+      if (!d || !Array.isArray(d.texts) || d.texts.length !== keys.length) throw new Error("TR_API_BAD");
+      var res = {};
+      keys.forEach(function (k, i) { res[k] = trRestore(String(d.texts[i] || "")); });
+      return res;
+    }).catch(function () { return trFetchGoogle(keys, lang); });
   }
   function restoreTranslated(root) {
     var scope = root || document.body;
@@ -525,20 +540,17 @@
     probe.src = src;
   }
   function heroWomanSrc() {
-    var custom = S.get("portrait", "");
-    if (custom) return String(custom).trim();
-    if (AZ.SITE && AZ.SITE.heroWoman) return String(AZ.SITE.heroWoman).trim();
-    return (AZ.SITE && AZ.SITE.portrait) ? String(AZ.SITE.portrait).trim() : "";
+    return (AZ.SITE && AZ.SITE.heroWoman) ? String(AZ.SITE.heroWoman).trim() : "";
   }
   function renderHeroWoman() {
-    var img = $("#hero-woman"), sil = $("#hero-sil");
-    if (!img || !sil) return;
+    var img = $("#hero-woman");
+    if (!img) return;
     var src = heroWomanSrc();
     img.alt = t("hero_woman_alt");
-    if (!src) { img.hidden = true; img.removeAttribute("src"); sil.hidden = false; return; }
+    if (!src) { img.hidden = true; img.removeAttribute("src"); return; }
     var probe = new Image();
-    probe.onload = function () { img.src = src; img.hidden = false; sil.hidden = true; };
-    probe.onerror = function () { img.hidden = true; img.removeAttribute("src"); sil.hidden = false; };
+    probe.onload = function () { img.src = src; img.hidden = false; };
+    probe.onerror = function () { img.hidden = true; img.removeAttribute("src"); };
     probe.src = src;
   }
 
@@ -644,7 +656,7 @@
     var fav = favs.indexOf(s.id) !== -1;
     var fl = fav ? t("sym_fav_remove") : t("sym_fav_add");
     return '<div class="sym-card">' +
-      '<button type="button" class="sym-btn" data-symins="' + esc(s.id) + '" title="' + esc(s.name) + '" aria-label="' + esc(s.name) + '">' + s.svg + "</button>" +
+      '<button type="button" class="sym-btn" data-symins="' + esc(s.id) + '" title="' + esc(s.name) + '" aria-label="' + esc(s.name) + '">' + window.AZ.symSvg(s.id, "sym") + "</button>" +
       '<button type="button" class="sym-fav' + (fav ? " is-on" : "") + '" data-symfav="' + esc(s.id) + '" aria-label="' + esc(fl) + '" title="' + esc(fl) + '">' + (fav ? "★" : "☆") + "</button>" +
       '<span class="sym-name">' + esc(s.name) + "</span></div>";
   }
@@ -811,12 +823,24 @@
   function postRank(p) {
     if (p.id === "pol-1") return 1;
     if (p.id === "pol-2") return 2;
+    if (p.id === "noble-2027") return 3;
     return 100;
   }
   function allPosts() {
     var seeds = (AZ.POSTS_SEED || []).map(function (p) { return Object.assign({}, p); });
     var ids = {}, sigs = {};
     seeds.forEach(function (p) { ids[p.id] = 1; sigs[postSig(p)] = 1; });
+    if (AZ.SERIES && (AZ.SERIES.items || []).length) {
+      seeds.push({
+        id: "noble-2027",
+        cat: "musalsalat",
+        kind: "series",
+        pin: 3,
+        ts: Date.UTC(2026, 11, 31, 9, 10),
+        title: AZ.SERIES.title || "",
+        body: ""
+      });
+    }
     var extra = [];
     (state.dbPosts || []).forEach(function (p) {
       if (!p) return;
@@ -879,6 +903,7 @@
     feed.innerHTML = posts.map(renderPost).join("");
     watchImages(feed);
     hydrateSyms(feed);
+    initSeriesAutoplay();
     posts.forEach(function (p) { loadCounts(p.id); });
   }
   function renderPost(p) {
@@ -915,7 +940,8 @@
       '<textarea id="c-' + esc(p.id) + '" maxlength="500" placeholder="' + esc(t("comment_ph")) + '"></textarea>' +
       '<div class="pub-row"><button type="submit" class="btn btn-primary">' + esc(t("act_send")) + "</button>" +
       '<button type="button" class="btn" data-opensym>' + esc(t("pub_sym")) + "</button>" +
-      '<span class="hint">' + esc(t("comment_moderated")) + "</span></div></form></div>"
+      '<span class="hint">' + esc(t("comment_moderated")) + "</span>" +
+      (!FB.isReady() ? '<span class="hint">' + esc(t("fb_missing")) + "</span>" : "") + "</div></form></div>"
     );
     return '<article class="post" id="post-' + esc(p.id) + '" data-postid="' + esc(p.id) + '">' + parts.join("") + "</article>";
   }
@@ -938,15 +964,54 @@
           "</article>";
       }).join("") + "</div>";
   }
+  function seriesCutoffPassed() {
+    var c = (AZ.SERIES && AZ.SERIES.cutoff) || "2027-01-14T23:59:00+01:00";
+    var tm = new Date(c).getTime();
+    return isFinite(tm) && Date.now() > tm;
+  }
+  function seriesAutoAllowed() {
+    if (seriesCutoffPassed()) return false;
+    var c = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+    if (c && (c.saveData || /^(slow-2g|2g)$/.test(String(c.effectiveType || "")))) return false;
+    return true;
+  }
+  var seriesIO = null;
+  function initSeriesAutoplay() {
+    if (seriesIO) { seriesIO.disconnect(); seriesIO = null; }
+    var vids = $$("video[data-series-video]");
+    if (!vids.length) return;
+    vids.forEach(function (v) {
+      v.muted = true;
+      v.playsInline = true;
+      v.setAttribute("muted", "");
+      v.setAttribute("playsinline", "");
+    });
+    if (seriesCutoffPassed()) return;
+    function tryPlay(v) {
+      if (!seriesAutoAllowed()) { try { v.pause(); } catch (e) {} return; }
+      v.muted = true;
+      var p = v.play();
+      if (p && p.catch) p.catch(function () {});
+    }
+    if (!("IntersectionObserver" in window)) { vids.forEach(tryPlay); return; }
+    seriesIO = new IntersectionObserver(function (ents) {
+      ents.forEach(function (en) {
+        var v = en.target;
+        if (en.isIntersecting) tryPlay(v);
+        else { try { v.pause(); } catch (e) {} }
+      });
+    }, { rootMargin: "80px 0px", threshold: 0.35 });
+    vids.forEach(function (v) { seriesIO.observe(v); });
+  }
   function renderSeries() {
     var s = AZ.SERIES || { items: [] };
-    return '<section class="series"><h3>' + esc(s.title || "") + '</h3><p class="series-note">' + esc(t("series_note")) + " " + esc(t("series_cutoff")) + "</p>" +
+    return '<section class="series"><p class="series-note">' + esc(t("series_note")) + " " + esc(t("series_cutoff")) + "</p>" +
       '<div class="series-list">' + (s.items || []).map(function (it) {
-        var media = (it.video && String(it.video).trim())
-          ? '<video controls preload="none" src="' + esc(String(it.video).trim()) + '"></video>'
-          : esc(t("series_missing"));
-        return '<div class="series-item" id="' + esc(it.id) + '"><div class="series-video">' + media + "</div>" +
-          "<h4>" + esc(it.ord) + " — " + esc(it.title) + "</h4>" +
+        var src = (it.video && String(it.video).trim()) || "";
+        var media = src
+          ? '<video controls muted playsinline preload="metadata" data-series-video="' + esc(it.id) + '" src="' + esc(src) + '"></video>'
+          : '<div class="series-empty"><span>' + esc(t("series_missing")) + "</span></div>";
+        return '<div class="series-item" id="' + esc(it.id) + '"><h4>' + esc(it.ord) + " — " + esc(it.title) + '</h4><div class="series-video">' + media + "</div>" +
           '<p><strong>' + esc(t("series_look")) + ":</strong> " + esc(it.desc) + "</p></div>";
       }).join("") + "</div></section>";
   }
@@ -1175,18 +1240,33 @@
       w.textContent = weatherText[state.lang] + " · " + w.getAttribute("data-temp") + "°C";
     }
   }
+  function showWeather(cur) {
+    var w = $("#hero-weather");
+    if (!w) return false;
+    if (!cur || typeof cur.temperature_2m !== "number" || !isFinite(cur.temperature_2m) || typeof cur.weather_code !== "number") return false;
+    var tx = wText(cur.weather_code);
+    weatherText = tx;
+    w.setAttribute("data-code", String(cur.weather_code));
+    w.setAttribute("data-temp", String(Math.round(cur.temperature_2m)));
+    w.textContent = tx[state.lang] + " · " + Math.round(cur.temperature_2m) + "°C";
+    return true;
+  }
   function fetchWeather(lat, lon) {
     var w = $("#hero-weather");
+    if (!w) return;
     w.textContent = t("w_loading");
-    var url = "https://api.open-meteo.com/v1/forecast?latitude=" + lat.toFixed(2) + "&longitude=" + lon.toFixed(2) + "&current=temperature_2m,weather_code";
-    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
-      var cur = d.current || {};
-      var tx = wText(cur.weather_code);
-      weatherText = tx;
-      w.setAttribute("data-code", String(cur.weather_code));
-      w.setAttribute("data-temp", String(Math.round(cur.temperature_2m)));
-      w.textContent = tx[state.lang] + " · " + Math.round(cur.temperature_2m) + "°C";
-    }).catch(function () { w.textContent = t("w_fail"); });
+    var apiUrl = "/api/weather?lat=" + encodeURIComponent(lat.toFixed(2)) + "&lon=" + encodeURIComponent(lon.toFixed(2));
+    var openUrl = "https://api.open-meteo.com/v1/forecast?latitude=" + lat.toFixed(2) + "&longitude=" + lon.toFixed(2) + "&current=temperature_2m,weather_code";
+    function direct() {
+      return fetch(openUrl).then(function (r) { return r.json(); }).then(function (d) {
+        if (!showWeather(d && d.current)) throw new Error("bad weather");
+      });
+    }
+    fetch(apiUrl).then(function (r) { if (!r.ok) throw new Error("api"); return r.json(); }).then(function (d) {
+      if (!showWeather(d)) throw new Error("bad weather");
+    }).catch(function () {
+      return direct().catch(function () { w.textContent = t("w_fail"); });
+    });
   }
   function geocodeAndWeather(city) {
     if (!navigator.onLine) { $("#hero-weather").textContent = t("w_fail"); return; }
@@ -1543,6 +1623,7 @@
       $("#offline-bar").hidden = true;
       toast(t("online_back"));
       flushQueue();
+      setTimeout(initSeriesAutoplay, 300);
     });
     window.addEventListener("offline", function () { $("#offline-bar").hidden = false; });
   }
